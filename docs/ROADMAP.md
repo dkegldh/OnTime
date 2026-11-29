@@ -31,7 +31,7 @@
 - [x] 정기 모임 생성 (기간, 요일 배열 → 회차 일괄 생성, 규칙 스냅샷)
 - [x] 지각/결석 처리 스케줄러 (`@Scheduled`, 회차 단위 트랜잭션)
   - `READY/MOVING → LATE`, `LATE → ABSENT`, 회차 `SCHEDULED → ONGOING → CLOSED`
-- [ ] 벌금 원장 부과 (append-only, 부분 유니크 인덱스)
+- [x] 벌금 원장 부과 (append-only, 부분 유니크 인덱스)
   - 스케줄러가 확정됐는데 지각/결석 CHARGE가 없는 행에 부과 (스케줄러보다 먼저 도착해 LATE를 거치지 않은 `LATE_ARRIVED` 포함)
   - 확정될 때 참석 행당 1회: `LATE_ARRIVED` 1배, `ABSENT` 2배. `LATE` 동안은 부과하지 않음
   - 원장 행에 사유(`LATE` / `ABSENT`) 기록
@@ -53,6 +53,7 @@
 - [ ] 미리 빠지기 신청과 승인
 - [ ] 벌금 면제, 납부 확인
 - [ ] 그룹 규칙 수정 (SCHEDULED 회차에만 반영)
+- [ ] 진행 중인 회차가 있으면 그룹 삭제 거절 (#36, 약속 도중 그룹 삭제로 확정 전 벌금을 피하는 것 방지)
 
 ### Phase 6. 심화
 목표: 포트폴리오 트러블슈팅 글 만들기 (문제 재현 → 원인 → 해결 → 수치)
@@ -61,7 +62,7 @@
 - [ ] 다중 인스턴스 스케줄러: ShedLock
 - [ ] 조회 성능: N+1 해결, 인덱스, k6 부하 테스트 전후 비교
 - [ ] 실시간 상태: 폴링 → SSE 전환
-- [ ] 스키마 관리: `ddl-auto` → Flyway 전환
+- [ ] 스키마 관리: `ddl-auto` → Flyway 전환 (`db/after-hibernate-ddl.sql` 의 부분 유니크 인덱스도 마이그레이션으로 옮기고, 테스트가 확인하는 제약 이름 `fine_ledger_type_check` 등은 유지)
 
 ### Phase 7. 배포
 - [ ] Docker 이미지 빌드, GitHub Actions CI (테스트 자동 실행)

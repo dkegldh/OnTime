@@ -7,7 +7,7 @@
 - 진행 상황: [`docs/ROADMAP.md`](docs/ROADMAP.md)
 
 > 이 문서는 설계의 기준입니다. 기능을 추가하는 이슈마다 해당 범위의 ERD와 API 명세를 이 문서에 더합니다.
-> 아직 구현 범위에 들어오지 않은 테이블(벌금 원장 등)은 해당 이슈에서 추가합니다.
+> 아직 구현 범위에 들어오지 않은 테이블은 해당 이슈에서 추가합니다.
 
 ## 기술 스택
 
@@ -37,6 +37,10 @@ erDiagram
     meeting_groups ||--o{ meetings : "회차"
     meetings ||--o{ attendances : "참석"
     users ||--o{ attendances : "참석"
+    meeting_groups ||--o{ fine_ledger : "원장"
+    meetings ||--o{ fine_ledger : "부과"
+    attendances ||--o{ fine_ledger : "원장 (CHARGE는 0..1)"
+    users ||--o{ fine_ledger : "벌금"
 
     users {
         BIGINT id PK
@@ -112,6 +116,18 @@ erDiagram
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
     }
+    fine_ledger {
+        BIGINT id PK
+        BIGINT group_id FK
+        BIGINT meeting_id FK "CHARGE면 필수"
+        BIGINT attendance_id FK "CHARGE면 필수"
+        BIGINT user_id FK
+        VARCHAR type "CHARGE | WAIVE | PAYMENT"
+        VARCHAR reason "LATE | ABSENT, CHARGE일 때만"
+        BIGINT amount "원, 0 이상 (TEXT 그룹은 0)"
+        BIGINT ref_ledger_id FK "WAIVE가 면제하는 행 (Phase 5)"
+        TIMESTAMPTZ created_at "부과를 판정한 서버 시각"
+    }
 ```
 
 ### meeting_groups
@@ -179,20 +195,43 @@ erDiagram
   - 약속시간 + 유예 정각부터 `READY/MOVING → LATE`
   - 약속시간 + `absent_after_minutes` 정각부터 `LATE → ABSENT`. `READY/MOVING` 은 한 번의 실행에서 LATE를 거쳐 ABSENT가 됩니다(중간 LATE는 같은 트랜잭션 안이라 저장되지 않음).
   - 이미 끝난 상태(`ARRIVED`, `LATE_ARRIVED`, `ABSENT`, `EXCUSED`)는 바꾸지 않습니다.
-- 지각/결석 벌금 (Phase 3에서 구현, 원장 컬럼 등 세부 설계는 그 이슈에서 확정):
-  - 결과가 **확정될 때 참석 행당 한 번만** 부과합니다. `LATE_ARRIVED` 는 지각비 1배, `ABSENT` 는 지각비 2배(`fine_amount × 2`)입니다. `LATE`(아직 도착 전)인 동안에는 부과하지 않으므로, 나중에 원장을 보정할 일이 없습니다.
-  - 부과는 스케줄러만 합니다. 확정됐는데 지각/결석 CHARGE가 없는 행을 찾아 부과하므로, 스케줄러보다 먼저 도착한 `LATE_ARRIVED` 도 빠지지 않습니다. 같은 행에 두 번 부과하는 것은 원장의 부분 유니크 인덱스(참석 행당 지각/결석 CHARGE 1행)가 막습니다.
-  - 원장 행에 사유(`LATE` / `ABSENT`)를 기록합니다. 벌칙(TEXT) 그룹은 `amount = 0` 이라 2배를 금액으로 나타낼 수 없으므로, 요약에서 결석 1건을 벌칙 2회로 환산합니다. (예: 지각 2회 + 결석 1회 → 벌칙 4회)
+- 지각/결석 벌금은 결과가 확정된 행에 스케줄러가 부과합니다. 아래 `fine_ledger` 참고.
 
 ### 지각/결석 스케줄러
 
 - 매분 0초에 돕니다(`AttendanceDeadlineScheduler`). 한 번의 실행은 시작할 때 구한 서버 시각 하나로 모든 회차를 판정합니다.
 - 처리 대상: `SCHEDULED` 또는 `ONGOING` 이고 `meeting_at <= 서버 시각`(약속 시각 정각 포함)인 회차. 삭제된 그룹의 회차는 처리하지 않습니다(대상을 고른 뒤 삭제된 경우도 처리할 때 다시 확인). 낙관적 락 충돌은 예상된 실패라 INFO 한 줄, 그 밖의 실패는 WARN과 스택 트레이스로 남깁니다.
 - 회차마다 트랜잭션을 나눕니다. 한 회차에서 실패해도(낙관적 락 충돌 등) 그 회차만 롤백되고 다른 회차는 처리합니다. 실패한 회차는 상태가 그대로라 다음 실행에서 다시 처리됩니다.
-- 한 회차의 처리 순서: `SCHEDULED` 면 `ONGOING` → `READY/MOVING/LATE` 행에 지각/결석 적용 → 결석 시각 정각부터는 `CLOSED`. 서버가 멈춰 있다 결석 시각 뒤에 처음 돌아도 한 번에 `SCHEDULED → ONGOING → CLOSED` 까지 처리합니다.
+- 한 회차의 처리 순서: `SCHEDULED` 면 `ONGOING` → `READY/MOVING/LATE` 행에 지각/결석 적용 → 확정 행(`LATE_ARRIVED`, `ABSENT`)에 벌금 부과 → 결석 시각 정각부터는 `CLOSED`. 서버가 멈춰 있다 결석 시각 뒤에 처음 돌아도 한 번에 `SCHEDULED → ONGOING → CLOSED` 까지 처리합니다.
+- 부과와 회차 종료가 같은 트랜잭션이므로 `CLOSED` 회차의 확정 행은 항상 부과되어 있습니다. 부과가 실패하면 그 회차의 전이도 함께 롤백되고 다음 실행에서 다시 처리됩니다.
+- 참석 행은 한 번에 읽고 전이·확정 판정을 메모리에서 합니다. 전이 뒤에 참석 행을 다시 조회하면 AUTO flush로 UPDATE가 트랜잭션 중간에 나가 행 잠금을 커밋까지 쥐게 되고, 그동안 같은 행의 도착 요청이 기다리기 때문입니다.
 - 동시성: 도착 버튼과 스케줄러가 같은 참석 행을 바꾸면 `@Version` 으로 나중 커밋이 실패합니다(도착 쪽은 `409 CONCURRENT_UPDATE`, 스케줄러 쪽은 그 회차 롤백 후 다음 실행). 어느 쪽이 먼저든 최종 상태는 `LATE_ARRIVED` 로 같습니다. 여러 인스턴스가 동시에 돌아도 회차 행을 비관적 락(`SELECT ... FOR UPDATE`)으로 읽어 같은 회차의 처리는 하나씩 진행되므로, 같은 결과이고 참석 행은 한 번만 바뀝니다. (잠그지 않으면 이전 시각을 든 인스턴스가 닫힌 회차를 `ONGOING` 으로 덮어쓸 수 있음. `meetings` 에는 `@Version` 이 없음) ShedLock은 Phase 6입니다.
-- 벌금 부과는 다음 이슈("벌금 원장 부과")에서 이 스케줄러에 붙입니다.
 - `ontime.scheduler.enabled=false` 면 스케줄러를 등록하지 않습니다. 통합 테스트는 `src/test/resources/config/application.yaml` 로 끄고, 처리 메서드를 직접 호출합니다.
+
+### fine_ledger
+
+- 벌금 원장입니다. **append-only**: 한 번 기록한 행은 바꾸거나 지우지 않습니다.
+  - 엔티티에 상태 변경 메서드가 없고, 모든 컬럼이 `updatable = false` 이며 `@Immutable` 이라 필드를 바꿔도 UPDATE가 나가지 않습니다.
+  - repository는 `JpaRepository` 대신 `Repository` 를 상속해 저장과 조회만 엽니다(삭제 메서드 없음).
+  - 면제는 원래 행을 고치지 않고 `type = WAIVE`, `ref_ledger_id = 원래 행` 인 행을 추가합니다(Phase 5).
+  - 잔액은 저장하지 않고 계산합니다: `CHARGE 합 − WAIVE 합 − PAYMENT 합`.
+- 지각/결석 CHARGE
+  - 결과가 **확정될 때 참석 행당 한 번만** 부과합니다. `LATE_ARRIVED` 는 사유 `LATE`, 지각비 1배(`fine_amount`). `ABSENT` 는 사유 `ABSENT`, 지각비 2배(`fine_amount × 2`). 금액은 회차 스냅샷 기준입니다.
+  - `LATE`(아직 도착 전), `ARRIVED`, `EXCUSED` 는 부과하지 않습니다. `LATE` 동안 부과하지 않으므로 나중에 원장을 보정할 일이 없습니다.
+  - 부과는 스케줄러만 합니다. 확정됐는데 CHARGE가 없는 행을 찾아 부과하므로, 스케줄러보다 먼저 도착해 LATE를 거치지 않은 `LATE_ARRIVED` 도 빠지지 않습니다.
+  - 벌칙(TEXT) 그룹은 `amount = 0` 으로 기록해 횟수를 셉니다. 2배를 금액으로 나타낼 수 없으므로 요약에서 결석 1건을 벌칙 2회로 환산합니다. (예: 지각 2회 + 결석 1회 → 벌칙 4회)
+  - `created_at` 은 auditing 대신 부과를 판정한 서버 시각입니다. `updated_at` 은 없습니다.
+  - 그룹을 나간 멤버도 이미 시작한 회차의 참석 행이 남아 있으면 부과됩니다.
+  - 삭제된 그룹의 회차는 스케줄러가 처리하지 않으므로 삭제 뒤에는 부과하지 않습니다. 삭제 전에 기록된 행은 남습니다. (한계: 진행 중인 회차의 그룹을 지우면 확정 전 결석 벌금을 피할 수 있음. #36 "진행 중인 회차가 있으면 그룹 삭제 거절"에서 다룸)
+- 중복 부과 방지 (이중 방어)
+  - 애플리케이션: 이미 CHARGE가 있는 참석 행을 거릅니다.
+  - DB: 부분 유니크 인덱스 `uk_fine_ledger_charge_attendance` = `(attendance_id) WHERE type = 'CHARGE'`. 검사와 저장 사이의 경합으로 겹치면 나중 저장이 거절되고 그 회차 트랜잭션이 롤백됩니다.
+  - 이 인덱스는 `src/main/resources/db/after-hibernate-ddl.sql` 에서 만듭니다. JPA `@Index(unique = true)` 는 UNIQUE 제약으로 만들어져 `WHERE` 를 붙일 수 없기 때문입니다. `spring.jpa.defer-datasource-initialization: true` 로 Hibernate DDL 뒤에 실행되고(`spring.sql.init.mode: always`), 스크립트가 실패하면 애플리케이션이 뜨지 않습니다. Flyway 전환 때 마이그레이션으로 옮깁니다.
+- CHECK
+  - `chk_fine_ledger_amount`: `amount >= 0`
+  - `chk_fine_ledger_charge`: CHARGE면 `reason`, `meeting_id`, `attendance_id` 가 모두 있고, CHARGE가 아니면 `reason` 이 없습니다. (`attendance_id` 가 NULL인 CHARGE로 유니크 인덱스를 피하는 것도 막음)
+  - `type`, `reason` 값 목록 (enum)
+- 통합 테스트는 원장 행을 repository로 지우지 않고 `DatabaseCleaner`(테스트 전용)로 전체 테이블을 `TRUNCATE ... CASCADE` 합니다.
 
 ## API 명세
 

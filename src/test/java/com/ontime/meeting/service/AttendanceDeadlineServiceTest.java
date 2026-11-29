@@ -9,7 +9,6 @@ import com.ontime.group.domain.GroupMember;
 import com.ontime.group.domain.MeetingGroup;
 import com.ontime.group.domain.Place;
 import com.ontime.group.repository.GroupMemberRepository;
-import com.ontime.group.repository.InviteCodeRepository;
 import com.ontime.group.repository.MeetingGroupRepository;
 import com.ontime.meeting.domain.Attendance;
 import com.ontime.meeting.domain.AttendanceStatus;
@@ -17,6 +16,7 @@ import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
+import com.ontime.support.DatabaseCleaner;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 
 /**
@@ -61,9 +62,9 @@ class AttendanceDeadlineServiceTest {
   @Autowired private UserRepository userRepository;
   @Autowired private MeetingGroupRepository meetingGroupRepository;
   @Autowired private GroupMemberRepository groupMemberRepository;
-  @Autowired private InviteCodeRepository inviteCodeRepository;
   @Autowired private MeetingRepository meetingRepository;
   @Autowired private AttendanceRepository attendanceRepository;
+  @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private MutableClock mutableClock;
   @Autowired private Clock clock;
   @Autowired private ApplicationContext context;
@@ -78,12 +79,8 @@ class AttendanceDeadlineServiceTest {
 
   @AfterEach
   void tearDown() {
-    attendanceRepository.deleteAllInBatch();
-    meetingRepository.deleteAllInBatch();
-    inviteCodeRepository.deleteAllInBatch();
-    groupMemberRepository.deleteAllInBatch();
-    meetingGroupRepository.deleteAllInBatch();
-    userRepository.deleteAllInBatch();
+    // 스케줄러가 원장(append-only) 행을 만들므로 전체 테이블을 비운다.
+    DatabaseCleaner.truncateAll(jdbcTemplate);
   }
 
   // ---- 준비 ----

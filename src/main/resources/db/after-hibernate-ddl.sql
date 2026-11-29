@@ -1,0 +1,8 @@
+-- Hibernate DDL(ddl-auto) 뒤에 실행되는 스키마 보강. 애플리케이션을 띄울 때마다 실행되므로 모든 문장은 다시 실행해도 안전해야 한다.
+-- (스키마가 안정되면 Flyway 로 옮긴다)
+
+-- 벌금 원장: 참석 행당 지각/결석 CHARGE 1행. WAIVE/PAYMENT 는 같은 참석 행을 가리켜도 된다.
+-- JPA @Index(unique = true) 는 UNIQUE 제약(add constraint ... unique)으로 만들어져 WHERE 를 붙일 수 없으므로 여기서 만든다.
+CREATE UNIQUE INDEX IF NOT EXISTS uk_fine_ledger_charge_attendance
+    ON fine_ledger (attendance_id)
+    WHERE type = 'CHARGE';

@@ -1,15 +1,18 @@
 package com.ontime.meeting.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.ontime.TestcontainersConfiguration;
+import com.ontime.fine.domain.ChargeReason;
+import com.ontime.fine.domain.FineLedger;
+import com.ontime.fine.repository.FineLedgerRepository;
 import com.ontime.group.domain.ArrivalRule;
 import com.ontime.group.domain.FineRule;
 import com.ontime.group.domain.GroupMember;
 import com.ontime.group.domain.MeetingGroup;
 import com.ontime.group.domain.Place;
 import com.ontime.group.repository.GroupMemberRepository;
-import com.ontime.group.repository.InviteCodeRepository;
 import com.ontime.group.repository.MeetingGroupRepository;
 import com.ontime.meeting.domain.Attendance;
 import com.ontime.meeting.domain.AttendanceStatus;
@@ -18,6 +21,7 @@ import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.ArriveRequest;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
+import com.ontime.support.DatabaseCleaner;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
@@ -43,6 +47,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -67,9 +72,10 @@ class AttendanceDeadlineConcurrencyTest {
   @Autowired private UserRepository userRepository;
   @Autowired private MeetingGroupRepository meetingGroupRepository;
   @Autowired private GroupMemberRepository groupMemberRepository;
-  @Autowired private InviteCodeRepository inviteCodeRepository;
   @Autowired private MeetingRepository meetingRepository;
   @Autowired private AttendanceRepository attendanceRepository;
+  @Autowired private FineLedgerRepository fineLedgerRepository;
+  @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private MutableClock clock;
   @Autowired private PlatformTransactionManager transactionManager;
   @Autowired private EntityManager entityManager;
@@ -98,12 +104,8 @@ class AttendanceDeadlineConcurrencyTest {
 
   @AfterEach
   void tearDown() {
-    attendanceRepository.deleteAllInBatch();
-    meetingRepository.deleteAllInBatch();
-    inviteCodeRepository.deleteAllInBatch();
-    groupMemberRepository.deleteAllInBatch();
-    meetingGroupRepository.deleteAllInBatch();
-    userRepository.deleteAllInBatch();
+    // 스케줄러가 원장(append-only) 행을 만들므로 전체 테이블을 비운다.
+    DatabaseCleaner.truncateAll(jdbcTemplate);
   }
 
   /** 작업들을 동시에 시작하고, 작업 순서대로 결과(성공이면 null, 실패면 예외)를 모은다. */
@@ -134,6 +136,12 @@ class AttendanceDeadlineConcurrencyTest {
     }
     executor.shutdown();
     return results;
+  }
+
+  private Attendance savedAttendanceOf(User user) {
+    return attendanceRepository
+        .findWithUserByMeetingIdAndUserId(meeting.getId(), user.getId())
+        .orElseThrow();
   }
 
   private Attendance savedAttendance() {
@@ -185,6 +193,10 @@ class AttendanceDeadlineConcurrencyTest {
     }
   }
 
+  private List<FineLedger> ledgers() {
+    return fineLedgerRepository.findByMeetingId(meeting.getId());
+  }
+
   private MeetingStatus meetingStatus() {
     return meetingRepository.findById(meeting.getId()).orElseThrow().getStatus();
   }
@@ -210,6 +222,11 @@ class AttendanceDeadlineConcurrencyTest {
     Attendance saved = savedAttendance();
     assertThat(saved.getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
     assertThat(saved.getArrivedAt()).isEqualTo(AFTER_GRACE);
+    // LATE 인 동안에는 부과하지 않았고, 다음 실행에서 지각비 1건이 부과된다
+    attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE.plusSeconds(60));
+    assertThat(ledgers())
+        .extracting(FineLedger::getReason, FineLedger::getAmount)
+        .containsExactly(tuple(ChargeReason.LATE, 3000L));
   }
 
   @Test
@@ -232,9 +249,75 @@ class AttendanceDeadlineConcurrencyTest {
     assertThat(saved.getArrivedAt()).isEqualTo(AFTER_GRACE);
     // 회차 시작도 같은 트랜잭션이라 함께 롤백되고, 다음 실행에서 처리된다
     assertThat(meetingStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+    assertThat(ledgers()).isEmpty();
     attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE);
     assertThat(meetingStatus()).isEqualTo(MeetingStatus.ONGOING);
     assertThat(savedAttendance().getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
+    // 다음 실행에서 지각 도착에 지각비 1건이 부과된다
+    assertThat(ledgers())
+        .extracting(FineLedger::getReason, FineLedger::getAmount)
+        .containsExactly(tuple(ChargeReason.LATE, 3000L));
+  }
+
+  @Test
+  @DisplayName("스케줄러가 다른 멤버에게 지각비를 부과하는 중에도 방장 행의 LATE UPDATE를 커밋 전에 보내지 않아, 방장의 도착 요청이 기다리지 않는다")
+  void schedulerChargingWhileArrive_noMidTransactionFlush() throws Exception {
+    // given: 이미 지각 도착한 멤버(부과 대상, 부과 조회가 실제로 돈다)와, 아직 READY인 방장
+    User lateMember = userRepository.save(User.create("지각 멤버"));
+    groupMemberRepository.save(GroupMember.member(meeting.getGroup(), lateMember));
+    Attendance lateArrived = Attendance.ready(meeting, lateMember);
+    lateArrived.arrive(Instant.parse("2026-12-31T10:06:00Z"), 37.4979, 127.0276);
+    attendanceRepository.save(lateArrived);
+    clock.setInstant(AFTER_GRACE);
+    ArriveRequest request = new ArriveRequest(37.4979, 127.0276);
+
+    // when: 스케줄러가 방장을 LATE로 바꾸고 지각 멤버에 부과한 채 커밋 전에 멈춘 사이 방장이 도착한다.
+    // 부과 조회가 AUTO flush 로 방장 행 UPDATE 를 먼저 보내면, 도착 커밋이 그 행 잠금을 기다려 여기서 멈춘다.
+    Exception schedulerResult =
+        runFirstCommitLast(
+            () -> attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE),
+            () -> meetingService.arrive(owner.getId(), meeting.getId(), request));
+
+    // then: 도착이 먼저 커밋되고, 스케줄러는 방장 행의 @Version 충돌로 부과까지 롤백된다
+    assertThat(schedulerResult).isInstanceOf(OptimisticLockingFailureException.class);
+    assertThat(ledgers()).isEmpty();
+    // 다음 실행에서 두 지각 도착 모두 지각비가 부과된다
+    attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE.plusSeconds(60));
+    assertThat(ledgers())
+        .extracting(l -> l.getAttendance().getId(), FineLedger::getReason)
+        .containsExactlyInAnyOrder(
+            tuple(lateArrived.getId(), ChargeReason.LATE),
+            tuple(savedAttendanceOf(owner).getId(), ChargeReason.LATE));
+  }
+
+  @Test
+  @DisplayName("결석 시각에 스케줄러가 READY를 결석으로 부과한 뒤, 결석 1초 전 도착이 먼저 커밋하면 결석비도 함께 롤백되고 다음 실행에서 지각비만 부과된다")
+  void schedulerAtAbsentReadBeforeArriveCommit_chargeRolledBackThenLateCharged() throws Exception {
+    // given: 방장이 결석 1초 전(10:59:59)에 도착한다
+    clock.setInstant(ABSENT_FROM.minusSeconds(1));
+    ArriveRequest request = new ArriveRequest(37.4979, 127.0276);
+
+    // when: 스케줄러가 방장을 READY(v0)로 읽어 ABSENT로 바꾸고 결석비 6,000원을 INSERT 한 채 멈춘 사이 도착이 커밋된다
+    Exception schedulerResult =
+        runFirstCommitLast(
+            () -> attendanceDeadlineService.process(meeting.getId(), ABSENT_FROM),
+            () -> meetingService.arrive(owner.getId(), meeting.getId(), request));
+
+    // then: 부과가 같은 트랜잭션이라 전이와 함께 롤백된다. (따로 커밋되면 잘못된 결석비가 남고,
+    // 중복 방지 때문에 올바른 지각비를 영영 매길 수 없다)
+    assertThat(schedulerResult).isInstanceOf(OptimisticLockingFailureException.class);
+    assertThat(ledgers()).isEmpty();
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+    assertThat(savedAttendance().getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
+
+    // when: 다음 실행
+    attendanceDeadlineService.process(meeting.getId(), ABSENT_FROM.plusSeconds(60));
+
+    // then
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.CLOSED);
+    assertThat(ledgers())
+        .extracting(FineLedger::getReason, FineLedger::getAmount)
+        .containsExactly(tuple(ChargeReason.LATE, 3000L));
   }
 
   @Test
@@ -275,7 +358,7 @@ class AttendanceDeadlineConcurrencyTest {
   }
 
   @Test
-  @DisplayName("스케줄러 10개가 결석 시각에 같은 회차를 동시에 처리해도 모두 충돌 없이 끝나고, 참석 행은 한 번만 바뀌어 ABSENT, 회차는 CLOSED다")
+  @DisplayName("스케줄러 10개가 결석 시각에 같은 회차를 동시에 처리해도 모두 충돌 없이 끝나고, 참석 행은 한 번만 바뀌어 ABSENT, 결석비 1건, 회차는 CLOSED다")
   void schedulers_concurrently_appliedOnce() throws Exception {
     // given
     List<Callable<?>> tasks = new ArrayList<>();
@@ -298,5 +381,9 @@ class AttendanceDeadlineConcurrencyTest {
     // READY → LATE → ABSENT 를 한 트랜잭션에서 한 번 쓰므로 버전은 1. 두 번 반영됐다면 2 이상이다.
     assertThat(saved.getVersion()).isEqualTo(1L);
     assertThat(meetingStatus()).isEqualTo(MeetingStatus.CLOSED);
+    // 결석비도 한 번만 부과된다
+    assertThat(ledgers())
+        .extracting(FineLedger::getReason, FineLedger::getAmount)
+        .containsExactly(tuple(ChargeReason.ABSENT, 6000L));
   }
 }
