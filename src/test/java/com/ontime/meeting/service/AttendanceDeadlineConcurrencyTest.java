@@ -43,7 +43,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -135,15 +134,6 @@ class AttendanceDeadlineConcurrencyTest {
     }
     executor.shutdown();
     return results;
-  }
-
-  /** 결과가 모두 성공(null)이거나 낙관적 락 충돌인지. 그 밖의 예외(INVALID_STATE 등)가 있으면 실패한다. */
-  private static void assertOnlyOptimisticLockFailures(List<Exception> results) {
-    for (Exception e : results) {
-      assertThat(e == null || e instanceof ObjectOptimisticLockingFailureException)
-          .as("예상하지 못한 실패: %s", e)
-          .isTrue();
-    }
   }
 
   private Attendance savedAttendance() {
@@ -285,7 +275,7 @@ class AttendanceDeadlineConcurrencyTest {
   }
 
   @Test
-  @DisplayName("스케줄러 10개가 결석 시각에 같은 회차를 동시에 처리해도 참석 행은 한 번만 바뀌어 ABSENT, 회차는 CLOSED다")
+  @DisplayName("스케줄러 10개가 결석 시각에 같은 회차를 동시에 처리해도 모두 충돌 없이 끝나고, 참석 행은 한 번만 바뀌어 ABSENT, 회차는 CLOSED다")
   void schedulers_concurrently_appliedOnce() throws Exception {
     // given
     List<Callable<?>> tasks = new ArrayList<>();
@@ -300,9 +290,9 @@ class AttendanceDeadlineConcurrencyTest {
     // when
     List<Exception> results = runConcurrently(tasks);
 
-    // then: 실패는 낙관적 락 충돌뿐이고, 적어도 하나는 성공한다.
-    assertThat(results).contains((Exception) null);
-    assertOnlyOptimisticLockFailures(results);
+    // then: 회차를 잠가 읽으므로 처리가 하나씩 진행되고, 뒤에 들어온 쪽은 CLOSED를 보고 아무것도 하지 않는다.
+    // 그래서 낙관적 락 충돌도 없이 모두 성공한다. (잠금이 빠지면 같이 READY를 읽은 쪽이 충돌로 실패한다)
+    assertThat(results).containsOnlyNulls();
     Attendance saved = savedAttendance();
     assertThat(saved.getStatus()).isEqualTo(AttendanceStatus.ABSENT);
     // READY → LATE → ABSENT 를 한 트랜잭션에서 한 번 쓰므로 버전은 1. 두 번 반영됐다면 2 이상이다.
