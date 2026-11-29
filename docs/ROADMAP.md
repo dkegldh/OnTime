@@ -31,7 +31,7 @@
 - [x] 정기 모임 생성 (기간, 요일 배열 → 회차 일괄 생성, 규칙 스냅샷)
 - [x] 지각/결석 처리 스케줄러 (`@Scheduled`, 회차 단위 트랜잭션)
   - `READY/MOVING → LATE`, `LATE → ABSENT`, 회차 `SCHEDULED → ONGOING → CLOSED`
-- [ ] 벌금 원장 부과 (append-only, 부분 유니크 인덱스)
+- [x] 벌금 원장 부과 (append-only, 부분 유니크 인덱스)
   - 스케줄러가 확정됐는데 지각/결석 CHARGE가 없는 행에 부과 (스케줄러보다 먼저 도착해 LATE를 거치지 않은 `LATE_ARRIVED` 포함)
   - 확정될 때 참석 행당 1회: `LATE_ARRIVED` 1배, `ABSENT` 2배. `LATE` 동안은 부과하지 않음
   - 원장 행에 사유(`LATE` / `ABSENT`) 기록
