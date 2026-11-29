@@ -26,7 +26,7 @@ import lombok.NoArgsConstructor;
  * 회차별 멤버 참석 상태.
  *
  * <p>상태 전이 검사는 이 엔티티의 메서드가 가진다. 허용되지 않은 전이는 {@code INVALID_STATE} 로 거절한다. 시각은 항상
- * 서버 시각을 받는다. (지각/결석 스케줄러 전이는 Phase 3에서 추가)
+ * 서버 시각을 받는다. 출발/도착은 버튼 요청이, 지각/결석은 스케줄러가 바꾼다.
  */
 @Getter
 @Entity
@@ -127,5 +127,55 @@ public class Attendance extends BaseTimeEntity {
     boolean late = status == AttendanceStatus.LATE || meeting.isLateAt(now);
     this.status = late ? AttendanceStatus.LATE_ARRIVED : AttendanceStatus.ARRIVED;
     this.arrivedAt = now;
+  }
+
+  /**
+   * 지각: {@code READY/MOVING → LATE}. 스케줄러가 약속시간 + 유예 정각부터 호출한다. 출발/도착 시각은 바꾸지 않는다.
+   *
+   * <p>READY/MOVING이 아니거나 유예 끝 전이면 {@code INVALID_STATE}.
+   */
+  public void markLate(Instant now) {
+    if (status != AttendanceStatus.READY && status != AttendanceStatus.MOVING) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    if (!meeting.isLateAt(now)) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    this.status = AttendanceStatus.LATE;
+  }
+
+  /**
+   * 결석: {@code LATE → ABSENT}. 스케줄러가 약속시간 + absent_after_minutes 정각부터 호출한다. 출발 시각은 바꾸지 않는다.
+   *
+   * <p>LATE가 아니거나 결석 시각 전이면 {@code INVALID_STATE}.
+   */
+  public void markAbsent(Instant now) {
+    if (status != AttendanceStatus.LATE) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    if (!meeting.isAbsentAt(now)) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    this.status = AttendanceStatus.ABSENT;
+  }
+
+  /**
+   * 스케줄러가 서버 시각 {@code now} 의 기준으로 이 행을 진행시킨다.
+   *
+   * <ul>
+   *   <li>유예 끝 정각부터 READY/MOVING이면 LATE
+   *   <li>결석 시각 정각부터 LATE면 ABSENT. READY/MOVING은 한 번의 호출에서 LATE를 거쳐 ABSENT가 된다.
+   * </ul>
+   *
+   * <p>경계 전이거나 이미 끝난 상태(ARRIVED, LATE_ARRIVED, ABSENT, EXCUSED)면 아무것도 바꾸지 않는다.
+   */
+  public void applyDeadlines(Instant now) {
+    if ((status == AttendanceStatus.READY || status == AttendanceStatus.MOVING)
+        && meeting.isLateAt(now)) {
+      markLate(now);
+    }
+    if (status == AttendanceStatus.LATE && meeting.isAbsentAt(now)) {
+      markAbsent(now);
+    }
   }
 }
