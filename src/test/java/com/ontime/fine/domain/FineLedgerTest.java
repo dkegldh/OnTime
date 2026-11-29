@@ -183,6 +183,7 @@ class FineLedgerTest {
 
     // when & then
     assertThatThrownBy(() -> FineLedger.charge(attendance, CHARGED_AT))
-        .isInstanceOf(IllegalStateException.class);
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("LATE");
   }
 }

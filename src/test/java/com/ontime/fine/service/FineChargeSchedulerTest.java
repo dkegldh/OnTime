@@ -175,6 +175,27 @@ class FineChargeSchedulerTest {
   }
 
   @Test
+  @DisplayName("열린 회차에 부과되지 않은 ABSENT 행이 있으면(정상 흐름에서는 생기지 않음) 다음 실행에서 결석비를 부과한다 (방어)")
+  void process_ongoingMeetingWithUnchargedAbsent_charged() {
+    // given: 회차는 ONGOING 이고, 결석으로 확정됐지만 원장에 없는 행
+    Meeting meeting = saveMeeting();
+    Attendance absent = saveAttendance(meeting, AttendanceStatus.READY);
+    scheduler.runAt(LATE_FROM);
+    Attendance loaded = attendanceRepository.findById(absent.getId()).orElseThrow();
+    ReflectionTestUtils.setField(loaded, "status", AttendanceStatus.ABSENT);
+    attendanceRepository.save(loaded);
+
+    // when: 결석 시각 전 실행 (READY/MOVING/LATE 전이로는 ABSENT 가 생기지 않는 시각)
+    scheduler.runAt(LATE_FROM.plusSeconds(60));
+
+    // then
+    assertThat(statusOf(meeting)).isEqualTo(MeetingStatus.ONGOING);
+    assertThat(ledgersOf(meeting))
+        .extracting(l -> l.getAttendance().getId(), FineLedger::getReason, FineLedger::getAmount)
+        .containsExactly(tuple(absent.getId(), ChargeReason.ABSENT, ABSENT_FINE));
+  }
+
+  @Test
   @DisplayName("원장 행은 참석 행의 그룹, 회차, 사용자를 가리키고 생성 시각은 판정한 서버 시각이다")
   void runAt_chargeReferencesAndCreatedAt() {
     // given

@@ -46,8 +46,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -136,6 +136,12 @@ class AttendanceDeadlineConcurrencyTest {
     }
     executor.shutdown();
     return results;
+  }
+
+  private Attendance savedAttendanceOf(User user) {
+    return attendanceRepository
+        .findWithUserByMeetingIdAndUserId(meeting.getId(), user.getId())
+        .orElseThrow();
   }
 
   private Attendance savedAttendance() {
@@ -248,6 +254,67 @@ class AttendanceDeadlineConcurrencyTest {
     assertThat(meetingStatus()).isEqualTo(MeetingStatus.ONGOING);
     assertThat(savedAttendance().getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
     // 다음 실행에서 지각 도착에 지각비 1건이 부과된다
+    assertThat(ledgers())
+        .extracting(FineLedger::getReason, FineLedger::getAmount)
+        .containsExactly(tuple(ChargeReason.LATE, 3000L));
+  }
+
+  @Test
+  @DisplayName("스케줄러가 지각비를 부과하는 중에도 다른 행의 UPDATE를 커밋 전에 보내지 않아, 같은 회차의 도착 요청이 기다리지 않는다")
+  void schedulerChargingWhileArrive_noMidTransactionFlush() throws Exception {
+    // given: 이미 지각 도착한 멤버(부과 대상, 부과 조회가 실제로 돈다)와, 아직 READY인 방장
+    User lateMember = userRepository.save(User.create("지각 멤버"));
+    groupMemberRepository.save(GroupMember.member(meeting.getGroup(), lateMember));
+    Attendance lateArrived = Attendance.ready(meeting, lateMember);
+    lateArrived.arrive(Instant.parse("2026-12-31T10:06:00Z"), 37.4979, 127.0276);
+    attendanceRepository.save(lateArrived);
+    clock.setInstant(AFTER_GRACE);
+    ArriveRequest request = new ArriveRequest(37.4979, 127.0276);
+
+    // when: 스케줄러가 방장을 LATE로 바꾸고 지각 멤버에 부과한 채 커밋 전에 멈춘 사이 방장이 도착한다.
+    // 부과 조회가 AUTO flush 로 방장 행 UPDATE 를 먼저 보내면, 도착 커밋이 그 행 잠금을 기다려 여기서 멈춘다.
+    Exception schedulerResult =
+        runFirstCommitLast(
+            () -> attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE),
+            () -> meetingService.arrive(owner.getId(), meeting.getId(), request));
+
+    // then: 도착이 먼저 커밋되고, 스케줄러는 방장 행의 @Version 충돌로 부과까지 롤백된다
+    assertThat(schedulerResult).isInstanceOf(OptimisticLockingFailureException.class);
+    assertThat(ledgers()).isEmpty();
+    // 다음 실행에서 두 지각 도착 모두 지각비가 부과된다
+    attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE.plusSeconds(60));
+    assertThat(ledgers())
+        .extracting(l -> l.getAttendance().getId(), FineLedger::getReason)
+        .containsExactlyInAnyOrder(
+            tuple(lateArrived.getId(), ChargeReason.LATE),
+            tuple(savedAttendanceOf(owner).getId(), ChargeReason.LATE));
+  }
+
+  @Test
+  @DisplayName("결석 시각에 스케줄러가 READY를 결석으로 부과한 뒤, 결석 1초 전 도착이 먼저 커밋하면 결석비도 함께 롤백되고 다음 실행에서 지각비만 부과된다")
+  void schedulerAtAbsentReadBeforeArriveCommit_chargeRolledBackThenLateCharged() throws Exception {
+    // given: 방장이 결석 1초 전(10:59:59)에 도착한다
+    clock.setInstant(ABSENT_FROM.minusSeconds(1));
+    ArriveRequest request = new ArriveRequest(37.4979, 127.0276);
+
+    // when: 스케줄러가 방장을 READY(v0)로 읽어 ABSENT로 바꾸고 결석비 6,000원을 INSERT 한 채 멈춘 사이 도착이 커밋된다
+    Exception schedulerResult =
+        runFirstCommitLast(
+            () -> attendanceDeadlineService.process(meeting.getId(), ABSENT_FROM),
+            () -> meetingService.arrive(owner.getId(), meeting.getId(), request));
+
+    // then: 부과가 같은 트랜잭션이라 전이와 함께 롤백된다. (따로 커밋되면 잘못된 결석비가 남고,
+    // 중복 방지 때문에 올바른 지각비를 영영 매길 수 없다)
+    assertThat(schedulerResult).isInstanceOf(OptimisticLockingFailureException.class);
+    assertThat(ledgers()).isEmpty();
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+    assertThat(savedAttendance().getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
+
+    // when: 다음 실행
+    attendanceDeadlineService.process(meeting.getId(), ABSENT_FROM.plusSeconds(60));
+
+    // then
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.CLOSED);
     assertThat(ledgers())
         .extracting(FineLedger::getReason, FineLedger::getAmount)
         .containsExactly(tuple(ChargeReason.LATE, 3000L));

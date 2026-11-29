@@ -1,8 +1,9 @@
 package com.ontime.fine.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.reset;
 
 import com.ontime.TestcontainersConfiguration;
@@ -28,7 +29,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,16 +61,21 @@ class FineChargeRollbackTest {
   @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private Clock clock;
 
+  private AttendanceDeadlineScheduler scheduler;
+
+  @BeforeEach
+  void setUp() {
+    scheduler = new AttendanceDeadlineScheduler(attendanceDeadlineService, clock);
+  }
+
   @AfterEach
   void tearDown() {
     reset(fineChargeService);
     DatabaseCleaner.truncateAll(jdbcTemplate);
   }
 
-  @Test
-  @DisplayName("부과가 실패하면 회차는 SCHEDULED, 참석 행은 READY 그대로 롤백되고, 다음 실행에서 닫히며 부과된다")
-  void process_chargeFails_wholeMeetingRolledBackThenRetried() {
-    // given
+  /** 2026-12-31 19:00 KST 회차에 READY 멤버 한 명을 등록한다. */
+  private Attendance saveReadyMeeting() {
     MeetingGroup group =
         meetingGroupRepository.save(
             MeetingGroup.createOneTime(
@@ -79,33 +87,89 @@ class FineChargeRollbackTest {
                 FineRule.money(3000),
                 MutableClockConfig.NOW));
     Meeting meeting = meetingRepository.save(Meeting.oneTimeOf(group));
-    Attendance attendance =
-        attendanceRepository.save(Attendance.ready(meeting, userRepository.save(User.create("멤버"))));
-    AttendanceDeadlineScheduler scheduler =
-        new AttendanceDeadlineScheduler(attendanceDeadlineService, clock);
-    willThrow(new IllegalStateException("부과 실패"))
+    return attendanceRepository.save(
+        Attendance.ready(meeting, userRepository.save(User.create("멤버"))));
+  }
+
+  /** {@code failing} 회차의 참석 행이 넘어올 때만 부과가 실패하게 한다. */
+  @SuppressWarnings("unchecked")
+  private void failChargeFor(Long failingMeetingId) {
+    willAnswer(
+            invocation -> {
+              List<Attendance> confirmed = invocation.getArgument(0);
+              if (confirmed.stream()
+                  .anyMatch(a -> a.getMeeting().getId().equals(failingMeetingId))) {
+                throw new IllegalStateException("부과 실패");
+              }
+              return invocation.callRealMethod();
+            })
         .given(fineChargeService)
         .chargeConfirmed(any(), any());
+  }
+
+  private MeetingStatus statusOf(Long meetingId) {
+    return meetingRepository.findById(meetingId).orElseThrow().getStatus();
+  }
+
+  @Test
+  @DisplayName("부과가 실패하면 회차는 SCHEDULED, 참석 행은 READY(버전 0) 그대로 롤백되고 원장도 비어 있다")
+  void runAt_chargeFails_wholeMeetingRolledBack() {
+    // given
+    Attendance attendance = saveReadyMeeting();
+    Long meetingId = attendance.getMeeting().getId();
+    failChargeFor(meetingId);
 
     // when
     int failed = scheduler.runAt(ABSENT_FROM);
 
-    // then: 전이까지 모두 롤백
+    // then
     assertThat(failed).isEqualTo(1);
-    assertThat(meetingRepository.findById(meeting.getId()).orElseThrow().getStatus())
-        .isEqualTo(MeetingStatus.SCHEDULED);
+    assertThat(statusOf(meetingId)).isEqualTo(MeetingStatus.SCHEDULED);
     Attendance unchanged = attendanceRepository.findById(attendance.getId()).orElseThrow();
     assertThat(unchanged.getStatus()).isEqualTo(AttendanceStatus.READY);
     assertThat(unchanged.getVersion()).isZero();
-    assertThat(fineLedgerRepository.findByMeetingId(meeting.getId())).isEmpty();
+    assertThat(fineLedgerRepository.findByMeetingId(meetingId)).isEmpty();
+  }
 
-    // when: 부과가 다시 되면 다음 실행에서 처리된다
+  @Test
+  @DisplayName("부과에 실패해 롤백된 회차는 다음 실행에서 닫히고 결석비가 부과된다")
+  void runAt_afterChargeFailure_nextRunClosesAndCharges() {
+    // given
+    Attendance attendance = saveReadyMeeting();
+    Long meetingId = attendance.getMeeting().getId();
+    failChargeFor(meetingId);
+    scheduler.runAt(ABSENT_FROM);
     reset(fineChargeService);
-    scheduler.runAt(ABSENT_FROM.plusSeconds(60));
+
+    // when
+    int failed = scheduler.runAt(ABSENT_FROM.plusSeconds(60));
 
     // then
-    assertThat(meetingRepository.findById(meeting.getId()).orElseThrow().getStatus())
-        .isEqualTo(MeetingStatus.CLOSED);
-    assertThat(fineLedgerRepository.findByMeetingId(meeting.getId())).hasSize(1);
+    assertThat(failed).isZero();
+    assertThat(statusOf(meetingId)).isEqualTo(MeetingStatus.CLOSED);
+    assertThat(fineLedgerRepository.findByMeetingId(meetingId))
+        .extracting(l -> l.getAttendance().getId(), l -> l.getAmount())
+        .containsExactly(tuple(attendance.getId(), 6000L));
+  }
+
+  @Test
+  @DisplayName("한 회차의 부과가 실패해도 다른 회차는 닫히고 결석비가 부과된다 (회차 단위 트랜잭션)")
+  void runAt_chargeFailsForOneMeeting_otherMeetingClosedAndCharged() {
+    // given
+    Attendance failing = saveReadyMeeting();
+    Attendance other = saveReadyMeeting();
+    failChargeFor(failing.getMeeting().getId());
+
+    // when
+    int failed = scheduler.runAt(ABSENT_FROM);
+
+    // then
+    assertThat(failed).isEqualTo(1);
+    assertThat(statusOf(failing.getMeeting().getId())).isEqualTo(MeetingStatus.SCHEDULED);
+    assertThat(fineLedgerRepository.findByMeetingId(failing.getMeeting().getId())).isEmpty();
+    assertThat(statusOf(other.getMeeting().getId())).isEqualTo(MeetingStatus.CLOSED);
+    assertThat(fineLedgerRepository.findByMeetingId(other.getMeeting().getId()))
+        .extracting(l -> l.getAttendance().getId(), l -> l.getAmount())
+        .containsExactly(tuple(other.getId(), 6000L));
   }
 }

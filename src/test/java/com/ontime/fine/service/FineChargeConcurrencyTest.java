@@ -22,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -85,14 +86,13 @@ class FineChargeConcurrencyTest {
   }
 
   /** 새 트랜잭션에서 참석 행을 읽어 부과한다. {@code beforeCommit} 은 커밋 직전에 실행된다. */
-  private int chargeInNewTransaction(Runnable beforeCommit) {
-    return new TransactionTemplate(transactionManager)
-        .execute(
+  private void chargeInNewTransaction(Runnable beforeCommit) {
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(
             status -> {
               Attendance attendance = attendanceRepository.findById(attendanceId).orElseThrow();
-              int charged = fineChargeService.chargeConfirmed(List.of(attendance), CHARGED_AT);
+              fineChargeService.chargeConfirmed(List.of(attendance), CHARGED_AT);
               beforeCommit.run();
-              return charged;
             });
   }
 
@@ -105,6 +105,25 @@ class FineChargeConcurrencyTest {
     }
   }
 
+  /**
+   * 원장 INSERT 가 다른 트랜잭션의 행 잠금(같은 인덱스 키)을 기다리는 세션이 생길 때까지 기다린다. 고정 sleep 대신 DB 상태를 본다.
+   */
+  private void awaitInsertBlockedOnLock() throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (System.nanoTime() < deadline) {
+      Long waiting =
+          jdbcTemplate.queryForObject(
+              "select count(*) from pg_stat_activity"
+                  + " where wait_event_type = 'Lock' and query ilike 'insert into fine_ledger%'",
+              Long.class);
+      if (waiting != null && waiting > 0) {
+        return;
+      }
+      Thread.sleep(20);
+    }
+    throw new AssertionError("둘째 트랜잭션의 원장 INSERT 가 잠금 대기에 들어가지 않았습니다");
+  }
+
   @Test
   @DisplayName("두 트랜잭션이 모두 '아직 CHARGE 없음'을 본 뒤 부과해도 부분 유니크 인덱스가 나중 쪽을 거절해 1건만 남는다")
   void chargeConfirmed_bothPassAppCheck_uniqueIndexKeepsOne() throws Exception {
@@ -112,35 +131,38 @@ class FineChargeConcurrencyTest {
     CountDownLatch firstInserted = new CountDownLatch(1);
     CountDownLatch commitFirst = new CountDownLatch(1);
     ExecutorService executor = Executors.newFixedThreadPool(2);
-
-    // when: 첫 트랜잭션이 CHARGE 를 넣고 커밋 전에 멈춘 사이, 둘째 트랜잭션이 검사(커밋 안 된 행은 안 보임)를 통과하고 넣는다
-    Future<Integer> first =
-        executor.submit(
-            () ->
-                chargeInNewTransaction(
-                    () -> {
-                      firstInserted.countDown();
-                      await(commitFirst);
-                    }));
-    await(firstInserted);
-    Future<Integer> second = executor.submit(() -> chargeInNewTransaction(() -> {}));
-    // 둘째가 검사를 마치고 INSERT 에서 첫째의 인덱스 항목을 기다리게 될 시간을 준다
-    Thread.sleep(500);
-    commitFirst.countDown();
-
-    // then
-    assertThat(first.get(30, TimeUnit.SECONDS)).isEqualTo(1);
-    Exception secondFailure = null;
     try {
-      second.get(30, TimeUnit.SECONDS);
-    } catch (java.util.concurrent.ExecutionException e) {
-      secondFailure = (Exception) e.getCause();
+      // when: 첫 트랜잭션이 CHARGE 를 넣고 커밋 전에 멈춘 사이, 둘째 트랜잭션이 검사(커밋 안 된 행은 안 보임)를 통과하고 넣는다
+      Future<?> first =
+          executor.submit(
+              () ->
+                  chargeInNewTransaction(
+                      () -> {
+                        firstInserted.countDown();
+                        await(commitFirst);
+                      }));
+      await(firstInserted);
+      Future<?> second = executor.submit(() -> chargeInNewTransaction(() -> {}));
+      // 둘째가 검사를 통과해 INSERT 에서 첫째의 인덱스 항목을 기다리는 것을 확인한 뒤 첫째를 커밋시킨다
+      awaitInsertBlockedOnLock();
+      commitFirst.countDown();
+
+      // then
+      first.get(30, TimeUnit.SECONDS);
+      Throwable secondFailure = null;
+      try {
+        second.get(30, TimeUnit.SECONDS);
+      } catch (ExecutionException e) {
+        secondFailure = e.getCause();
+      }
+      assertThat(secondFailure)
+          .isInstanceOf(DataIntegrityViolationException.class)
+          .hasMessageContaining(FineLedger.UNIQUE_CHARGE_PER_ATTENDANCE);
+      assertThat(jdbcTemplate.queryForObject("select count(*) from fine_ledger", Long.class))
+          .isEqualTo(1L);
+    } finally {
+      commitFirst.countDown();
+      executor.shutdownNow();
     }
-    executor.shutdown();
-    assertThat(secondFailure)
-        .isInstanceOf(DataIntegrityViolationException.class)
-        .hasMessageContaining(FineLedger.UNIQUE_CHARGE_PER_ATTENDANCE);
-    assertThat(jdbcTemplate.queryForObject("select count(*) from fine_ledger", Long.class))
-        .isEqualTo(1L);
   }
 }

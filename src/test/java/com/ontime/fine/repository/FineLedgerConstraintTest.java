@@ -19,12 +19,18 @@ import com.ontime.support.DatabaseCleaner;
 import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
 import com.ontime.user.repository.UserRepository;
+import jakarta.persistence.Column;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.Arrays;
+import org.hibernate.annotations.Immutable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -33,6 +39,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.repository.CrudRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -125,6 +133,19 @@ class FineLedgerConstraintTest {
   }
 
   @Test
+  @DisplayName("사유가 달라도 같은 참석 행의 두 번째 CHARGE는 거절된다: 지각비 뒤 결석비를 SQL로 넣어도 1행만 남는다")
+  void insert_absentChargeAfterLateChargeSameAttendance_rejected() {
+    // given
+    saveCharge();
+
+    // when & then
+    assertThatThrownBy(() -> insertRaw("CHARGE", "ABSENT", 6000, true, true))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining(FineLedger.UNIQUE_CHARGE_PER_ATTENDANCE);
+    assertThat(ledgerCount()).isEqualTo(1L);
+  }
+
+  @Test
   @DisplayName("유니크 인덱스는 CHARGE에만 걸린다: 같은 참석 행을 가리키는 WAIVE는 CHARGE와 함께 저장된다")
   void insert_waiveForChargedAttendance_allowedByPartialIndex() {
     // given
@@ -160,6 +181,7 @@ class FineLedgerConstraintTest {
   @Test
   @DisplayName("사유 없는 CHARGE는 CHECK 제약으로 거절된다")
   void insert_chargeWithoutReason_rejected() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("CHARGE", null, 3000, true, true))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("chk_fine_ledger_charge");
@@ -169,6 +191,7 @@ class FineLedgerConstraintTest {
   @Test
   @DisplayName("참석 행 없는 CHARGE는 CHECK 제약으로 거절된다 (유니크 인덱스를 피하는 NULL 방지)")
   void insert_chargeWithoutAttendance_rejected() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("CHARGE", "LATE", 3000, true, false))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("chk_fine_ledger_charge");
@@ -178,6 +201,7 @@ class FineLedgerConstraintTest {
   @Test
   @DisplayName("회차 없는 CHARGE는 CHECK 제약으로 거절된다")
   void insert_chargeWithoutMeeting_rejected() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("CHARGE", "LATE", 3000, false, true))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("chk_fine_ledger_charge");
@@ -187,6 +211,7 @@ class FineLedgerConstraintTest {
   @Test
   @DisplayName("CHARGE가 아닌 행에 사유가 있으면 CHECK 제약으로 거절된다")
   void insert_nonChargeWithReason_rejected() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("PAYMENT", "LATE", 3000, false, false))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("chk_fine_ledger_charge");
@@ -194,24 +219,42 @@ class FineLedgerConstraintTest {
   }
 
   @Test
-  @DisplayName("금액이 음수면 CHECK 제약으로 거절되고, 0은 저장된다 (벌칙 그룹)")
-  void insert_amountBoundary() {
+  @DisplayName("금액이 음수(-1원)면 CHECK 제약으로 거절된다")
+  void insert_negativeAmount_rejectedByCheck() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("CHARGE", "LATE", -1, true, true))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("chk_fine_ledger_amount");
     assertThat(ledgerCount()).isZero();
+  }
 
+  @Test
+  @DisplayName("금액 0원은 저장된다 (벌칙 그룹)")
+  void insert_zeroAmount_saved() {
+    // when
     insertRaw("CHARGE", "LATE", 0, true, true);
+
+    // then
     assertThat(ledgerCount()).isEqualTo(1L);
   }
 
   @Test
-  @DisplayName("정의되지 않은 유형이나 사유는 CHECK 제약으로 거절된다")
-  void insert_unknownTypeOrReason_rejected() {
+  @DisplayName("정의되지 않은 유형은 type CHECK 제약으로 거절된다")
+  void insert_unknownType_rejected() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("BONUS", null, 3000, true, true))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("fine_ledger_type_check");
+    assertThat(ledgerCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("정의되지 않은 사유는 reason CHECK 제약으로 거절된다")
+  void insert_unknownReason_rejected() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("CHARGE", "EARLY", 3000, true, true))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("fine_ledger_reason_check");
     assertThat(ledgerCount()).isZero();
   }
 
@@ -244,13 +287,39 @@ class FineLedgerConstraintTest {
   }
 
   @Test
-  @DisplayName("원장 repository에는 삭제 메서드가 없다 (append-only)")
-  void repository_hasNoDeleteMethods() {
+  @DisplayName("원장 repository는 CrudRepository가 아니고, 삭제 메서드와 @Modifying 쿼리가 없다 (append-only)")
+  void repository_hasNoDeleteOrModifyingMethods() {
     // when
     Method[] methods = FineLedgerRepository.class.getMethods();
 
     // then
+    assertThat(CrudRepository.class.isAssignableFrom(FineLedgerRepository.class)).isFalse();
     assertThat(Arrays.stream(methods).map(Method::getName))
         .noneMatch(name -> name.startsWith("delete") || name.startsWith("remove"));
+    assertThat(methods).noneMatch(method -> method.isAnnotationPresent(Modifying.class));
+  }
+
+  @Test
+  @DisplayName("원장 엔티티는 @Immutable이고 모든 컬럼·조인 컬럼이 updatable=false다 (UPDATE 차단을 두 겹으로)")
+  void entity_immutableAndAllColumnsNotUpdatable() {
+    // when
+    Field[] fields =
+        Arrays.stream(FineLedger.class.getDeclaredFields())
+            .filter(field -> !Modifier.isStatic(field.getModifiers()))
+            .filter(field -> !field.isAnnotationPresent(Id.class))
+            .toArray(Field[]::new);
+
+    // then
+    assertThat(FineLedger.class.isAnnotationPresent(Immutable.class)).isTrue();
+    assertThat(fields).isNotEmpty();
+    for (Field field : fields) {
+      Column column = field.getAnnotation(Column.class);
+      JoinColumn joinColumn = field.getAnnotation(JoinColumn.class);
+      assertThat(column != null || joinColumn != null)
+          .as("%s 에 @Column 또는 @JoinColumn 이 있어야 updatable 을 확인할 수 있다", field.getName())
+          .isTrue();
+      boolean updatable = column != null ? column.updatable() : joinColumn.updatable();
+      assertThat(updatable).as("%s.updatable", field.getName()).isFalse();
+    }
   }
 }
