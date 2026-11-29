@@ -1,6 +1,8 @@
 package com.ontime.meeting.domain;
 
 import com.ontime.global.common.BaseTimeEntity;
+import com.ontime.global.error.BusinessException;
+import com.ontime.global.error.ErrorCode;
 import com.ontime.group.domain.ArrivalRule;
 import com.ontime.group.domain.FineRule;
 import com.ontime.group.domain.GroupType;
@@ -30,13 +32,20 @@ import lombok.NoArgsConstructor;
  *
  * <p>만들 때 그룹의 장소, 지각/결석 규칙, 벌금 규칙을 복사(스냅샷)해 둔다. 그룹 규칙이 나중에 바뀌어도 이미 시작한 회차의 판정
  * 기준은 바뀌지 않는다.
+ *
+ * <p>상태는 지각/결석 스케줄러가 바꾼다: 약속 시각 정각부터 {@code SCHEDULED → ONGOING}, 결석 시각 정각부터 {@code ONGOING →
+ * CLOSED}.
  */
 @Getter
 @Entity
 @Table(
     name = "meetings",
-    // 그룹의 회차 목록(group_id 조건, id 오름차순)용.
-    indexes = @Index(name = "idx_meetings_group_id", columnList = "group_id, id"))
+    indexes = {
+      // 그룹의 회차 목록(group_id 조건, id 오름차순)용.
+      @Index(name = "idx_meetings_group_id", columnList = "group_id, id"),
+      // 지각/결석 스케줄러의 처리 대상 회차(status 조건, meeting_at 범위)용.
+      @Index(name = "idx_meetings_status_meeting_at", columnList = "status, meeting_at")
+    })
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Meeting extends BaseTimeEntity {
 
@@ -122,5 +131,35 @@ public class Meeting extends BaseTimeEntity {
     double distance =
         GeoDistance.meters(place.getLatitude(), place.getLongitude(), latitude, longitude);
     return distance <= arrivalRule.getArrivalRadiusM();
+  }
+
+  /** 회차가 시작했는지. 약속 시각 정각부터 시작이다. ("시작 전 회차" 조회 조건 {@code meeting_at > now} 와 맞물린다) */
+  public boolean hasStartedAt(Instant now) {
+    return !now.isBefore(meetingAt);
+  }
+
+  /**
+   * 회차 시작: {@code SCHEDULED → ONGOING}. 지각/결석 스케줄러가 약속 시각 정각부터 호출한다.
+   *
+   * <p>SCHEDULED가 아니거나 약속 시각 전이면 {@code INVALID_STATE}.
+   */
+  public void start(Instant now) {
+    if (status != MeetingStatus.SCHEDULED || !hasStartedAt(now)) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    this.status = MeetingStatus.ONGOING;
+  }
+
+  /**
+   * 회차 종료: {@code ONGOING → CLOSED}. 지각/결석 스케줄러가 결석 시각 정각부터, 남은 참석 행을 ABSENT로 바꾼 뒤 같은
+   * 트랜잭션에서 호출한다.
+   *
+   * <p>ONGOING이 아니거나 결석 시각 전이면 {@code INVALID_STATE}.
+   */
+  public void close(Instant now) {
+    if (status != MeetingStatus.ONGOING || !isAbsentAt(now)) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    this.status = MeetingStatus.CLOSED;
   }
 }

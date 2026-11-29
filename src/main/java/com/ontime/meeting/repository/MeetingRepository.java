@@ -3,11 +3,14 @@ package com.ontime.meeting.repository;
 import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.MeetingSummary;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -50,4 +53,27 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
       @Param("userId") Long userId,
       @Param("cursor") Long cursor,
       Limit limit);
+
+  /**
+   * 지각/결석 스케줄러가 처리할 회차 id. 상태가 {@code statuses}(SCHEDULED, ONGOING) 중 하나이고 시작한(약속 일시가
+   * {@code now} 와 같거나 앞선) 회차다. 삭제된 그룹의 회차는 조회에서 없는 회차로 취급하므로 처리하지 않는다.
+   */
+  @Query(
+      """
+      select m.id from Meeting m
+      where m.status in :statuses
+        and m.meetingAt <= :now
+        and m.group.deletedAt is null
+      order by m.id asc
+      """)
+  List<Long> findIdsToProcess(
+      @Param("statuses") Collection<MeetingStatus> statuses, @Param("now") Instant now);
+
+  /**
+   * 회차를 {@code SELECT ... FOR UPDATE} 로 읽는다. 지각/결석 스케줄러가 회차 하나를 처리하는 동안 다른 인스턴스의 처리를 기다리게
+   * 한다. (meetings 에는 {@code @Version} 이 없어, 잠그지 않으면 늦게 커밋한 쪽이 CLOSED를 ONGOING으로 덮어쓸 수 있다)
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select m from Meeting m join fetch m.group where m.id = :id")
+  Optional<Meeting> findByIdForUpdate(@Param("id") Long id);
 }

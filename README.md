@@ -155,9 +155,10 @@ erDiagram
   - 정기: `start_date` ~ `end_date` 안에서 요일이 `days_of_week` 에 든 날짜마다 `날짜 + meeting_time` (KST) 회차 1개. 요일은 KST 날짜로 판단합니다. 서버 시각과 같거나 앞선 회차(오늘이 고른 요일인데 시각이 이미 지남)는 만들지 않고, 만들 회차가 하나도 없으면 `NO_MEETING_IN_PERIOD` 로 거절합니다. 최대 90회차입니다.
 - `meeting_at` 은 지각 판정의 기준입니다.
 - 장소, 유예/결석/반경, 벌금 규칙은 그룹 값을 **복사**해 둡니다(스냅샷). 그룹 규칙 수정(Phase 5)은 SCHEDULED 회차에만 반영합니다.
-- `status`: 지금은 `SCHEDULED` 만 만듭니다. `ONGOING`, `CLOSED` 전이는 Phase 3 스케줄러에서 다룹니다.
+- `status`: 만들 때는 `SCHEDULED` 입니다. 지각/결석 스케줄러가 약속 시각 정각부터 `ONGOING`, 결석 시각(약속시간 + `absent_after_minutes`) 정각부터 `CLOSED` 로 바꿉니다. 그 밖의 전이는 없습니다(`INVALID_STATE`). 아래 "지각/결석 스케줄러" 참고.
 - **시작 전 회차**: `status = SCHEDULED` 이고 `meeting_at` 이 서버 시각보다 뒤인 회차. 약속 시각 정각부터는 시작한 회차입니다.
 - `(group_id, id)` 인덱스: 그룹의 회차 목록 조회용
+- `(status, meeting_at)` 인덱스: 스케줄러의 처리 대상 회차 조회용
 - 그룹을 삭제(soft delete)해도 회차 행은 남지만, 조회에서는 없는 회차로 취급합니다.
 
 ### attendances
@@ -174,11 +175,24 @@ erDiagram
   - 약속시간 + `absent_after_minutes` 정각부터는 스케줄러가 ABSENT로 바꿀 대상이라 상태와 관계없이 거절합니다.
 - 서버 시각은 마이크로초 단위로 내림해 씁니다(`ClockConfig`). PostgreSQL `TIMESTAMPTZ` 가 마이크로초 아래를 반올림하므로, 자르지 않으면 유예 끝 0.5µs 안쪽 도착이 `ARRIVED` 로 판정되고 `arrived_at` 은 유예 끝 정각으로 저장될 수 있습니다.
 - 상태 전이 검사는 `Attendance` 엔티티의 메서드에 있습니다. 허용되지 않은 전이는 `409 INVALID_STATE` 입니다.
-- 지각(`LATE`), 결석(`ABSENT`) 전이는 Phase 3 스케줄러에서 추가합니다.
+- 지각/결석은 스케줄러가 바꿉니다. 출발/도착 시각은 바꾸지 않습니다(MOVING이었다면 `departed_at` 이 남음).
+  - 약속시간 + 유예 정각부터 `READY/MOVING → LATE`
+  - 약속시간 + `absent_after_minutes` 정각부터 `LATE → ABSENT`. `READY/MOVING` 은 한 번의 실행에서 LATE를 거쳐 ABSENT가 됩니다(중간 LATE는 같은 트랜잭션 안이라 저장되지 않음).
+  - 이미 끝난 상태(`ARRIVED`, `LATE_ARRIVED`, `ABSENT`, `EXCUSED`)는 바꾸지 않습니다.
 - 지각/결석 벌금 (Phase 3에서 구현, 원장 컬럼 등 세부 설계는 그 이슈에서 확정):
   - 결과가 **확정될 때 참석 행당 한 번만** 부과합니다. `LATE_ARRIVED` 는 지각비 1배, `ABSENT` 는 지각비 2배(`fine_amount × 2`)입니다. `LATE`(아직 도착 전)인 동안에는 부과하지 않으므로, 나중에 원장을 보정할 일이 없습니다.
   - 부과는 스케줄러만 합니다. 확정됐는데 지각/결석 CHARGE가 없는 행을 찾아 부과하므로, 스케줄러보다 먼저 도착한 `LATE_ARRIVED` 도 빠지지 않습니다. 같은 행에 두 번 부과하는 것은 원장의 부분 유니크 인덱스(참석 행당 지각/결석 CHARGE 1행)가 막습니다.
   - 원장 행에 사유(`LATE` / `ABSENT`)를 기록합니다. 벌칙(TEXT) 그룹은 `amount = 0` 이라 2배를 금액으로 나타낼 수 없으므로, 요약에서 결석 1건을 벌칙 2회로 환산합니다. (예: 지각 2회 + 결석 1회 → 벌칙 4회)
+
+### 지각/결석 스케줄러
+
+- 매분 0초에 돕니다(`AttendanceDeadlineScheduler`). 한 번의 실행은 시작할 때 구한 서버 시각 하나로 모든 회차를 판정합니다.
+- 처리 대상: `SCHEDULED` 또는 `ONGOING` 이고 `meeting_at <= 서버 시각`(약속 시각 정각 포함)인 회차. 삭제된 그룹의 회차는 처리하지 않습니다(대상을 고른 뒤 삭제된 경우도 처리할 때 다시 확인). 낙관적 락 충돌은 예상된 실패라 INFO 한 줄, 그 밖의 실패는 WARN과 스택 트레이스로 남깁니다.
+- 회차마다 트랜잭션을 나눕니다. 한 회차에서 실패해도(낙관적 락 충돌 등) 그 회차만 롤백되고 다른 회차는 처리합니다. 실패한 회차는 상태가 그대로라 다음 실행에서 다시 처리됩니다.
+- 한 회차의 처리 순서: `SCHEDULED` 면 `ONGOING` → `READY/MOVING/LATE` 행에 지각/결석 적용 → 결석 시각 정각부터는 `CLOSED`. 서버가 멈춰 있다 결석 시각 뒤에 처음 돌아도 한 번에 `SCHEDULED → ONGOING → CLOSED` 까지 처리합니다.
+- 동시성: 도착 버튼과 스케줄러가 같은 참석 행을 바꾸면 `@Version` 으로 나중 커밋이 실패합니다(도착 쪽은 `409 CONCURRENT_UPDATE`, 스케줄러 쪽은 그 회차 롤백 후 다음 실행). 어느 쪽이 먼저든 최종 상태는 `LATE_ARRIVED` 로 같습니다. 여러 인스턴스가 동시에 돌아도 회차 행을 비관적 락(`SELECT ... FOR UPDATE`)으로 읽어 같은 회차의 처리는 하나씩 진행되므로, 같은 결과이고 참석 행은 한 번만 바뀝니다. (잠그지 않으면 이전 시각을 든 인스턴스가 닫힌 회차를 `ONGOING` 으로 덮어쓸 수 있음. `meetings` 에는 `@Version` 이 없음) ShedLock은 Phase 6입니다.
+- 벌금 부과는 다음 이슈("벌금 원장 부과")에서 이 스케줄러에 붙입니다.
+- `ontime.scheduler.enabled=false` 면 스케줄러를 등록하지 않습니다. 통합 테스트는 `src/test/resources/config/application.yaml` 로 끄고, 처리 메서드를 직접 호출합니다.
 
 ## API 명세
 

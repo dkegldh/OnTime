@@ -11,3 +11,8 @@ spring:
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+ontime:
+  scheduler:
+    # 지각/결석 처리 스케줄러(매분). 통합 테스트에서는 test 리소스의 config/application.yaml 이 끈다.
+    enabled: true
