@@ -39,7 +39,7 @@ erDiagram
     users ||--o{ attendances : "참석"
     meeting_groups ||--o{ fine_ledger : "원장"
     meetings ||--o{ fine_ledger : "부과"
-    attendances ||--o| fine_ledger : "지각/결석 CHARGE"
+    attendances ||--o{ fine_ledger : "원장 (CHARGE는 0..1)"
     users ||--o{ fine_ledger : "벌금"
 
     users {

@@ -62,7 +62,7 @@
 - [ ] 다중 인스턴스 스케줄러: ShedLock
 - [ ] 조회 성능: N+1 해결, 인덱스, k6 부하 테스트 전후 비교
 - [ ] 실시간 상태: 폴링 → SSE 전환
-- [ ] 스키마 관리: `ddl-auto` → Flyway 전환
+- [ ] 스키마 관리: `ddl-auto` → Flyway 전환 (`db/after-hibernate-ddl.sql` 의 부분 유니크 인덱스도 마이그레이션으로 옮기기)
 
 ### Phase 7. 배포
 - [ ] Docker 이미지 빌드, GitHub Actions CI (테스트 자동 실행)
