@@ -3,6 +3,8 @@ package com.ontime.meeting.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.ontime.global.error.BusinessException;
+import com.ontime.global.error.ErrorCode;
 import com.ontime.group.domain.ArrivalRule;
 import com.ontime.group.domain.FineRule;
 import com.ontime.group.domain.FineType;
@@ -83,5 +85,143 @@ class MeetingTest {
   void recurringOf_oneTimeGroup_rejected() {
     assertThatThrownBy(() -> Meeting.recurringOf(group(FineRule.money(3000)), MEETING_AT))
         .isInstanceOf(IllegalStateException.class);
+  }
+
+  // ---- 회차 상태 전이 (지각/결석 스케줄러) ----
+  // 약속 10:00:00Z, 결석 판정 60분 → 결석 시각 11:00:00Z. (기대값은 손으로 계산한 상수)
+
+  private static final Instant ABSENT_FROM = Instant.parse("2026-12-04T11:00:00Z");
+
+  private static Meeting scheduledMeeting() {
+    return Meeting.oneTimeOf(group(FineRule.money(3000)));
+  }
+
+  private static Meeting ongoingMeeting() {
+    Meeting meeting = scheduledMeeting();
+    meeting.start(MEETING_AT);
+    return meeting;
+  }
+
+  @Test
+  @DisplayName("약속 시각 정각부터 회차가 시작한 것으로 본다")
+  void hasStartedAt_fromMeetingAt() {
+    // given
+    Meeting meeting = scheduledMeeting();
+
+    // when & then
+    assertThat(meeting.hasStartedAt(MEETING_AT)).isTrue();
+    assertThat(meeting.hasStartedAt(MEETING_AT.minusNanos(1))).isFalse();
+  }
+
+  @Test
+  @DisplayName("약속 시각 정각에 SCHEDULED 회차를 시작하면 ONGOING이 된다")
+  void start_atMeetingAt_becomesOngoing() {
+    // given
+    Meeting meeting = scheduledMeeting();
+
+    // when
+    meeting.start(MEETING_AT);
+
+    // then
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.ONGOING);
+  }
+
+  @Test
+  @DisplayName("약속 시각 1나노초 전에 시작하면 INVALID_STATE로 거절되고 SCHEDULED 그대로다")
+  void start_beforeMeetingAt_rejectedWithInvalidState() {
+    // given
+    Meeting meeting = scheduledMeeting();
+
+    // when & then
+    assertThatThrownBy(() -> meeting.start(MEETING_AT.minusNanos(1)))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+  }
+
+  @Test
+  @DisplayName("이미 ONGOING인 회차를 다시 시작하면 INVALID_STATE로 거절되고 ONGOING 그대로다")
+  void start_ongoing_rejectedWithInvalidState() {
+    // given
+    Meeting meeting = ongoingMeeting();
+
+    // when & then
+    assertThatThrownBy(() -> meeting.start(MEETING_AT.plusSeconds(60)))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.ONGOING);
+  }
+
+  @Test
+  @DisplayName("CLOSED 회차를 시작하면 INVALID_STATE로 거절되고 CLOSED 그대로다")
+  void start_closed_rejectedWithInvalidState() {
+    // given
+    Meeting meeting = ongoingMeeting();
+    meeting.close(ABSENT_FROM);
+
+    // when & then
+    assertThatThrownBy(() -> meeting.start(ABSENT_FROM))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.CLOSED);
+  }
+
+  @Test
+  @DisplayName("결석 시각 정각에 ONGOING 회차를 닫으면 CLOSED가 된다")
+  void close_atAbsentDeadline_becomesClosed() {
+    // given
+    Meeting meeting = ongoingMeeting();
+
+    // when
+    meeting.close(ABSENT_FROM);
+
+    // then
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.CLOSED);
+  }
+
+  @Test
+  @DisplayName("결석 시각 1나노초 전에 닫으면 INVALID_STATE로 거절되고 ONGOING 그대로다")
+  void close_beforeAbsentDeadline_rejectedWithInvalidState() {
+    // given
+    Meeting meeting = ongoingMeeting();
+
+    // when & then
+    assertThatThrownBy(() -> meeting.close(ABSENT_FROM.minusNanos(1)))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.ONGOING);
+  }
+
+  @Test
+  @DisplayName("SCHEDULED 회차는 결석 시각이 지나도 바로 닫을 수 없다 (INVALID_STATE, 시작을 먼저 거친다)")
+  void close_scheduled_rejectedWithInvalidState() {
+    // given
+    Meeting meeting = scheduledMeeting();
+
+    // when & then
+    assertThatThrownBy(() -> meeting.close(ABSENT_FROM))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+  }
+
+  @Test
+  @DisplayName("이미 CLOSED인 회차를 다시 닫으면 INVALID_STATE로 거절된다")
+  void close_closed_rejectedWithInvalidState() {
+    // given
+    Meeting meeting = ongoingMeeting();
+    meeting.close(ABSENT_FROM);
+
+    // when & then
+    assertThatThrownBy(() -> meeting.close(ABSENT_FROM.plusSeconds(60)))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.CLOSED);
   }
 }
