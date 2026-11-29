@@ -1,9 +1,11 @@
 package com.ontime.meeting.repository;
 
 import com.ontime.meeting.domain.Attendance;
+import com.ontime.meeting.domain.AttendanceStatus;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.AttendanceResponse;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -54,4 +56,16 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
       @Param("userId") Long userId,
       @Param("status") MeetingStatus status,
       @Param("now") Instant now);
+
+  /** 회차의 참석 행 중 상태가 {@code statuses} 에 든 행. 지각/결석 스케줄러가 아직 끝나지 않은 행을 읽을 때 쓴다. */
+  @Query(
+      """
+      select a from Attendance a
+      where a.meeting.id = :meetingId
+        and a.status in :statuses
+      order by a.id asc
+      """)
+  List<Attendance> findByMeetingIdAndStatusIn(
+      @Param("meetingId") Long meetingId,
+      @Param("statuses") Collection<AttendanceStatus> statuses);
 }

@@ -1,0 +1,6 @@
+# 테스트 전용 추가 설정. classpath:/config/application.yaml 은 classpath:/application.yaml 과 함께 읽히고 우선한다.
+# 통합 테스트는 MutableClock 으로 서버 시각을 옮기므로, 실제 매분 도는 스케줄러가 테스트 데이터를 바꾸지 않도록 끈다.
+# 스케줄러 동작은 AttendanceDeadlineScheduler.runAt / AttendanceDeadlineService 를 직접 호출해 검증한다.
+ontime:
+  scheduler:
+    enabled: false

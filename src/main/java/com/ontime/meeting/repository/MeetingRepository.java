@@ -4,6 +4,7 @@ import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.MeetingSummary;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
@@ -50,4 +51,19 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
       @Param("userId") Long userId,
       @Param("cursor") Long cursor,
       Limit limit);
+
+  /**
+   * 지각/결석 스케줄러가 처리할 회차 id. 상태가 {@code statuses}(SCHEDULED, ONGOING) 중 하나이고 시작한(약속 일시가
+   * {@code now} 와 같거나 앞선) 회차다. 삭제된 그룹의 회차는 조회에서 없는 회차로 취급하므로 처리하지 않는다.
+   */
+  @Query(
+      """
+      select m.id from Meeting m
+      where m.status in :statuses
+        and m.meetingAt <= :now
+        and m.group.deletedAt is null
+      order by m.id asc
+      """)
+  List<Long> findIdsToProcess(
+      @Param("statuses") Collection<MeetingStatus> statuses, @Param("now") Instant now);
 }
