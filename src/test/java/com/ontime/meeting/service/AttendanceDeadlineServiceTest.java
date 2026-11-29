@@ -17,7 +17,6 @@ import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
-import com.ontime.meeting.scheduler.AttendanceDeadlineScheduler;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
@@ -34,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 
 /**
  * 지각/결석 스케줄러의 회차 처리를 실제 DB로 검증한다. 테스트 설정은 매분 도는 스케줄러를 끄므로, 스케줄러 객체를 직접 만들어
@@ -378,6 +378,66 @@ class AttendanceDeadlineServiceTest {
   }
 
   @Test
+  @DisplayName("같은 시각의 두 회차 중 삭제된 그룹의 회차는 참석 행도 그대로다 (처리는 자기 회차의 참석 행만 읽는다)")
+  void runAt_deletedGroupMeetingAlongsideActive_deletedAttendanceUntouched() {
+    // given: 둘 다 결석 시각이 지났지만 하나는 그룹이 삭제돼 처리 대상이 아니다
+    Meeting active = saveMeeting();
+    Meeting deleted = saveMeeting();
+    Attendance activeReady = saveAttendance(active, AttendanceStatus.READY);
+    Attendance deletedReady = saveAttendance(deleted, AttendanceStatus.READY);
+    MeetingGroup group = meetingGroupRepository.findById(deleted.getGroup().getId()).orElseThrow();
+    group.delete(MutableClockConfig.NOW);
+    meetingGroupRepository.save(group);
+
+    // when
+    scheduler.runAt(ABSENT_FROM);
+
+    // then
+    assertThat(statusOf(active)).isEqualTo(MeetingStatus.CLOSED);
+    assertThat(reload(activeReady).getStatus()).isEqualTo(AttendanceStatus.ABSENT);
+    assertThat(statusOf(deleted)).isEqualTo(MeetingStatus.SCHEDULED);
+    assertThat(reload(deletedReady).getStatus()).isEqualTo(AttendanceStatus.READY);
+    assertThat(reload(deletedReady).getVersion()).isZero();
+  }
+
+  @Test
+  @DisplayName("이미 CLOSED인 회차를 직접 처리해도(다른 인스턴스가 먼저 닫음) 예외 없이 아무것도 바꾸지 않는다")
+  void process_closedMeeting_noop() {
+    // given
+    Meeting meeting = saveMeeting();
+    Attendance ready = saveAttendance(meeting, AttendanceStatus.READY);
+    scheduler.runAt(ABSENT_FROM);
+
+    // when
+    attendanceDeadlineService.process(meeting.getId(), ABSENT_FROM.plusSeconds(60));
+
+    // then
+    assertThat(statusOf(meeting)).isEqualTo(MeetingStatus.CLOSED);
+    assertThat(reload(ready).getStatus()).isEqualTo(AttendanceStatus.ABSENT);
+    assertThat(reload(ready).getVersion()).isEqualTo(1L);
+  }
+
+  @Test
+  @DisplayName("대상을 고른 뒤 그룹이 삭제된 회차를 처리하면 아무것도 바꾸지 않는다")
+  void process_groupDeletedAfterLookup_noop() {
+    // given
+    Meeting meeting = saveMeeting();
+    Attendance ready = saveAttendance(meeting, AttendanceStatus.READY);
+    assertThat(attendanceDeadlineService.findMeetingIdsToProcess(ABSENT_FROM))
+        .containsExactly(meeting.getId());
+    MeetingGroup group = meetingGroupRepository.findById(meeting.getGroup().getId()).orElseThrow();
+    group.delete(MutableClockConfig.NOW);
+    meetingGroupRepository.save(group);
+
+    // when
+    attendanceDeadlineService.process(meeting.getId(), ABSENT_FROM);
+
+    // then
+    assertThat(statusOf(meeting)).isEqualTo(MeetingStatus.SCHEDULED);
+    assertThat(reload(ready).getStatus()).isEqualTo(AttendanceStatus.READY);
+  }
+
+  @Test
   @DisplayName("run()은 주입받은 서버 시각으로 판정한다")
   void run_usesServerClock() {
     // given
@@ -425,5 +485,12 @@ class AttendanceDeadlineServiceTest {
   void schedulerBean_disabledInTests() {
     // when & then
     assertThat(context.getBeansOfType(AttendanceDeadlineScheduler.class)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("@Scheduled 처리가 켜져 있다 (@EnableScheduling)")
+  void scheduling_enabled() {
+    // when & then
+    assertThat(context.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class)).isNotEmpty();
   }
 }

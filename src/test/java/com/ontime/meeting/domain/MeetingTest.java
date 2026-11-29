@@ -103,14 +103,17 @@ class MeetingTest {
   }
 
   @Test
-  @DisplayName("약속 시각 정각부터 회차가 시작한 것으로 본다")
-  void hasStartedAt_fromMeetingAt() {
-    // given
-    Meeting meeting = scheduledMeeting();
-
+  @DisplayName("약속 시각 정각에는 회차가 시작한 것으로 본다")
+  void hasStartedAt_atMeetingAt_true() {
     // when & then
-    assertThat(meeting.hasStartedAt(MEETING_AT)).isTrue();
-    assertThat(meeting.hasStartedAt(MEETING_AT.minusNanos(1))).isFalse();
+    assertThat(scheduledMeeting().hasStartedAt(MEETING_AT)).isTrue();
+  }
+
+  @Test
+  @DisplayName("약속 시각 1나노초 전에는 회차가 아직 시작하지 않았다")
+  void hasStartedAt_justBeforeMeetingAt_false() {
+    // when & then
+    assertThat(scheduledMeeting().hasStartedAt(MEETING_AT.minusNanos(1))).isFalse();
   }
 
   @Test

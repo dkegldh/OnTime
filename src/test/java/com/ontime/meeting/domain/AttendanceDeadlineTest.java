@@ -100,18 +100,21 @@ class AttendanceDeadlineTest {
     assertThat(attendance.getDepartedAt()).isEqualTo(DEPARTED_AT);
   }
 
-  @Test
-  @DisplayName("유예 끝 1나노초 전에 지각 처리하면 INVALID_STATE로 거절되고 READY 그대로다")
-  void markLate_beforeGraceDeadline_rejectedWithInvalidState() {
+  @ParameterizedTest
+  @EnumSource(
+      value = AttendanceStatus.class,
+      names = {"READY", "MOVING"})
+  @DisplayName("유예 끝 1나노초 전에 지각 처리하면 INVALID_STATE로 거절되고 상태는 그대로다")
+  void markLate_beforeGraceDeadline_rejectedWithInvalidState(AttendanceStatus from) {
     // given
-    Attendance attendance = attendanceIn(AttendanceStatus.READY);
+    Attendance attendance = attendanceIn(from);
 
     // when & then
     assertThatThrownBy(() -> attendance.markLate(LATE_FROM.minusNanos(1)))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(ErrorCode.INVALID_STATE);
-    assertThat(attendance.getStatus()).isEqualTo(AttendanceStatus.READY);
+    assertThat(attendance.getStatus()).isEqualTo(from);
   }
 
   @ParameterizedTest

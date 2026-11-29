@@ -22,6 +22,7 @@ import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
 import com.ontime.user.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -37,12 +38,14 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 도착 버튼과 지각/결석 스케줄러, 또는 여러 스케줄러 인스턴스가 같은 참석 행을 동시에 바꿀 때 한쪽 변경이 사라지지 않는지 본다.
@@ -69,6 +72,8 @@ class AttendanceDeadlineConcurrencyTest {
   @Autowired private MeetingRepository meetingRepository;
   @Autowired private AttendanceRepository attendanceRepository;
   @Autowired private MutableClock clock;
+  @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private EntityManager entityManager;
 
   private User owner;
   private Meeting meeting;
@@ -145,36 +150,138 @@ class AttendanceDeadlineConcurrencyTest {
     return attendanceRepository.findAll().get(0);
   }
 
-  @RepeatedTest(5)
-  @DisplayName("유예가 지난 뒤 도착과 스케줄러가 동시에 돌아도, 실패한 쪽을 다시 시도하면 LATE_ARRIVED로 끝나고 도착이 사라지지 않는다")
-  void arriveAndScheduler_concurrently_noLostUpdate() throws Exception {
+  /**
+   * {@code first} 를 트랜잭션 안에서 실행하고 커밋하기 직전에 멈춘다. 그 사이 {@code second} 를 별도 트랜잭션으로 실행해
+   * 커밋한 뒤 {@code first} 를 커밋시킨다. 두 트랜잭션이 같은 행을 같은 버전으로 읽은 상황을 순서대로 재현한다.
+   *
+   * @return {@code first} 의 커밋 결과 (성공이면 null, 실패면 예외)
+   */
+  private Exception runFirstCommitLast(Runnable first, Runnable second) throws Exception {
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    CountDownLatch firstDone = new CountDownLatch(1);
+    CountDownLatch commitFirst = new CountDownLatch(1);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    Future<Exception> firstResult =
+        executor.submit(
+            () -> {
+              try {
+                tx.executeWithoutResult(
+                    status -> {
+                      first.run();
+                      firstDone.countDown();
+                      await(commitFirst);
+                    });
+                return null;
+              } catch (Exception e) {
+                return e;
+              } finally {
+                firstDone.countDown();
+              }
+            });
+    assertThat(firstDone.await(30, TimeUnit.SECONDS)).isTrue();
+    second.run();
+    commitFirst.countDown();
+    Exception result = firstResult.get(30, TimeUnit.SECONDS);
+    executor.shutdown();
+    return result;
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private MeetingStatus meetingStatus() {
+    return meetingRepository.findById(meeting.getId()).orElseThrow().getStatus();
+  }
+
+  @Test
+  @DisplayName("도착이 READY를 읽은 뒤 스케줄러가 먼저 LATE로 커밋하면, 도착 커밋은 낙관적 락으로 실패하고 다시 누르면 LATE_ARRIVED다")
+  void arriveReadBeforeSchedulerCommit_arriveFailsThenRetrySucceeds() throws Exception {
     // given: 유예가 지났고 결석 전, 약속 장소에서 도착
     clock.setInstant(AFTER_GRACE);
     ArriveRequest request = new ArriveRequest(37.4979, 127.0276);
-    Callable<?> arrive = () -> meetingService.arrive(owner.getId(), meeting.getId(), request);
-    Callable<?> schedule =
-        () -> {
-          attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE);
-          return null;
-        };
 
-    // when
-    List<Exception> results = runConcurrently(List.of(arrive, schedule));
+    // when: 도착 트랜잭션이 READY(v0)를 읽고 바꾼 채 멈춘 사이 스케줄러가 LATE(v1)로 커밋
+    Exception arriveResult =
+        runFirstCommitLast(
+            () -> meetingService.arrive(owner.getId(), meeting.getId(), request),
+            () -> attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE));
 
-    // then: 실패는 낙관적 락 충돌뿐이다. (같이 READY를 읽으면 나중 커밋이 @Version 충돌로 실패)
-    assertOnlyOptimisticLockFailures(results);
-    // 실패한 쪽을 다시 시도한다. (도착은 사용자가 다시 누르고, 스케줄러는 다음 실행에서 다시 돈다)
-    if (results.get(0) != null) {
-      meetingService.arrive(owner.getId(), meeting.getId(), request);
-    }
-    if (results.get(1) != null) {
-      attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE);
-    }
+    // then: @Version 이 없으면 도착이 LATE를 덮어써 성공한다
+    assertThat(arriveResult).isInstanceOf(OptimisticLockingFailureException.class);
+    assertThat(savedAttendance().getStatus()).isEqualTo(AttendanceStatus.LATE);
+    // 사용자가 다시 누르면 LATE → LATE_ARRIVED
+    meetingService.arrive(owner.getId(), meeting.getId(), request);
     Attendance saved = savedAttendance();
     assertThat(saved.getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
     assertThat(saved.getArrivedAt()).isEqualTo(AFTER_GRACE);
-    assertThat(meetingRepository.findById(meeting.getId()).orElseThrow().getStatus())
-        .isEqualTo(MeetingStatus.ONGOING);
+  }
+
+  @Test
+  @DisplayName("스케줄러가 READY를 읽은 뒤 도착이 먼저 커밋하면, 스케줄러 회차 처리는 롤백되고 LATE_ARRIVED가 남는다 (변경 유실 없음)")
+  void schedulerReadBeforeArriveCommit_schedulerRollsBackAndArrivalKept() throws Exception {
+    // given
+    clock.setInstant(AFTER_GRACE);
+    ArriveRequest request = new ArriveRequest(37.4979, 127.0276);
+
+    // when: 스케줄러 트랜잭션이 READY(v0)를 LATE로 바꾼 채 멈춘 사이 도착이 LATE_ARRIVED(v1)로 커밋
+    Exception schedulerResult =
+        runFirstCommitLast(
+            () -> attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE),
+            () -> meetingService.arrive(owner.getId(), meeting.getId(), request));
+
+    // then: @Version 이 없으면 스케줄러가 LATE_ARRIVED를 LATE로 덮어쓴다
+    assertThat(schedulerResult).isInstanceOf(OptimisticLockingFailureException.class);
+    Attendance saved = savedAttendance();
+    assertThat(saved.getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
+    assertThat(saved.getArrivedAt()).isEqualTo(AFTER_GRACE);
+    // 회차 시작도 같은 트랜잭션이라 함께 롤백되고, 다음 실행에서 처리된다
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.SCHEDULED);
+    attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE);
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.ONGOING);
+    assertThat(savedAttendance().getStatus()).isEqualTo(AttendanceStatus.LATE_ARRIVED);
+  }
+
+  @Test
+  @DisplayName("한 인스턴스가 회차를 닫는 중에 이전 시각을 든 다른 인스턴스가 같은 회차를 처리해도 CLOSED가 ONGOING으로 되돌아가지 않는다")
+  void staleSchedulerWhileClosing_meetingStaysClosed() throws Exception {
+    // given: 참석 행이 모두 끝나 있어(정시 도착) 두 처리가 쓰는 행은 meetings 뿐이다
+    clock.setInstant(Instant.parse("2026-12-31T09:58:00Z"));
+    meetingService.arrive(owner.getId(), meeting.getId(), new ArriveRequest(37.4979, 127.0276));
+    Instant staleNow = Instant.parse("2026-12-31T10:05:00Z");
+
+    // when: 결석 시각으로 닫는 트랜잭션이 커밋 직전에 멈춘 사이, 유예 끝 시각을 든 처리가 같은 회차를 처리한다.
+    ExecutorService stale = Executors.newSingleThreadExecutor();
+    List<Future<?>> staleRun = new ArrayList<>();
+    Exception closeResult =
+        runFirstCommitLast(
+            () -> {
+              attendanceDeadlineService.process(meeting.getId(), ABSENT_FROM);
+              // CLOSED UPDATE 를 DB에 보내 둔다(커밋 직전 상태). 잠금이 없으면 늦은 처리는 SCHEDULED를 읽고,
+              // 자기 UPDATE 가 이 행 잠금을 기다렸다가 CLOSED 커밋 뒤에 ONGOING으로 덮어쓴다.
+              entityManager.flush();
+            },
+            () -> {
+              staleRun.add(
+                  stale.submit(() -> attendanceDeadlineService.process(meeting.getId(), staleNow)));
+              try {
+                // 늦은 처리가 회차를 읽으러 들어갈 시간을 준다. (잠금이 있으면 여기서 기다린다)
+                Thread.sleep(500);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+            });
+    staleRun.get(0).get(30, TimeUnit.SECONDS);
+    stale.shutdown();
+
+    // then
+    assertThat(closeResult).isNull();
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.CLOSED);
   }
 
   @Test
@@ -200,7 +307,6 @@ class AttendanceDeadlineConcurrencyTest {
     assertThat(saved.getStatus()).isEqualTo(AttendanceStatus.ABSENT);
     // READY → LATE → ABSENT 를 한 트랜잭션에서 한 번 쓰므로 버전은 1. 두 번 반영됐다면 2 이상이다.
     assertThat(saved.getVersion()).isEqualTo(1L);
-    assertThat(meetingRepository.findById(meeting.getId()).orElseThrow().getStatus())
-        .isEqualTo(MeetingStatus.CLOSED);
+    assertThat(meetingStatus()).isEqualTo(MeetingStatus.CLOSED);
   }
 }
