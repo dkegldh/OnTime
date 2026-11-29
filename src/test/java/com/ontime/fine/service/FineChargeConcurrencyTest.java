@@ -114,7 +114,8 @@ class FineChargeConcurrencyTest {
       Long waiting =
           jdbcTemplate.queryForObject(
               "select count(*) from pg_stat_activity"
-                  + " where wait_event_type = 'Lock' and query ilike 'insert into fine_ledger%'",
+                  + " where wait_event_type = 'Lock' and pid <> pg_backend_pid()"
+                  + " and query ilike '%insert into fine_ledger%'",
               Long.class);
       if (waiting != null && waiting > 0) {
         return;

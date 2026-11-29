@@ -260,7 +260,7 @@ class AttendanceDeadlineConcurrencyTest {
   }
 
   @Test
-  @DisplayName("스케줄러가 지각비를 부과하는 중에도 다른 행의 UPDATE를 커밋 전에 보내지 않아, 같은 회차의 도착 요청이 기다리지 않는다")
+  @DisplayName("스케줄러가 다른 멤버에게 지각비를 부과하는 중에도 방장 행의 LATE UPDATE를 커밋 전에 보내지 않아, 방장의 도착 요청이 기다리지 않는다")
   void schedulerChargingWhileArrive_noMidTransactionFlush() throws Exception {
     // given: 이미 지각 도착한 멤버(부과 대상, 부과 조회가 실제로 돈다)와, 아직 READY인 방장
     User lateMember = userRepository.save(User.create("지각 멤버"));

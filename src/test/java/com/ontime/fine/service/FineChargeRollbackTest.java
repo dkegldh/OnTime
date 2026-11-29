@@ -7,6 +7,7 @@ import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.reset;
 
 import com.ontime.TestcontainersConfiguration;
+import com.ontime.fine.domain.FineLedger;
 import com.ontime.fine.repository.FineLedgerRepository;
 import com.ontime.group.domain.ArrivalRule;
 import com.ontime.group.domain.FineRule;
@@ -91,8 +92,7 @@ class FineChargeRollbackTest {
         Attendance.ready(meeting, userRepository.save(User.create("멤버"))));
   }
 
-  /** {@code failing} 회차의 참석 행이 넘어올 때만 부과가 실패하게 한다. */
-  @SuppressWarnings("unchecked")
+  /** {@code failingMeetingId} 회차의 참석 행이 넘어올 때만 부과가 실패하게 한다. */
   private void failChargeFor(Long failingMeetingId) {
     willAnswer(
             invocation -> {
@@ -148,7 +148,7 @@ class FineChargeRollbackTest {
     assertThat(failed).isZero();
     assertThat(statusOf(meetingId)).isEqualTo(MeetingStatus.CLOSED);
     assertThat(fineLedgerRepository.findByMeetingId(meetingId))
-        .extracting(l -> l.getAttendance().getId(), l -> l.getAmount())
+        .extracting(l -> l.getAttendance().getId(), FineLedger::getAmount)
         .containsExactly(tuple(attendance.getId(), 6000L));
   }
 
@@ -169,7 +169,7 @@ class FineChargeRollbackTest {
     assertThat(fineLedgerRepository.findByMeetingId(failing.getMeeting().getId())).isEmpty();
     assertThat(statusOf(other.getMeeting().getId())).isEqualTo(MeetingStatus.CLOSED);
     assertThat(fineLedgerRepository.findByMeetingId(other.getMeeting().getId()))
-        .extracting(l -> l.getAttendance().getId(), l -> l.getAmount())
+        .extracting(l -> l.getAttendance().getId(), FineLedger::getAmount)
         .containsExactly(tuple(other.getId(), 6000L));
   }
 }
