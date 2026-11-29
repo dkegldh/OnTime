@@ -17,8 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 지각/결석 처리. 스케줄러가 처리할 회차를 찾고, 회차마다 {@link #process} 를 따로 호출해 회차 단위 트랜잭션으로 처리한다.
  *
- * <p>여러 인스턴스가 동시에 같은 회차를 처리해도 결과가 같다. 같은 참석 행을 동시에 바꾸면 {@code @Version} 충돌로 나중 커밋의
- * 회차 트랜잭션 전체가 롤백되고, 그 회차는 다음 실행에서 다시 처리된다.
+ * <p>여러 인스턴스가 동시에 같은 회차를 처리해도 결과가 같다. 회차 행을 비관적 락으로 읽어 같은 회차의 처리는 한 번에 하나씩
+ * 진행되고, 나중에 들어온 쪽은 앞선 처리가 커밋한 상태를 보고 판단한다. 도착 버튼과 같은 참석 행을 동시에 바꾸면 {@code @Version}
+ * 충돌로 나중 커밋의 회차 트랜잭션 전체가 롤백되고, 그 회차는 다음 실행에서 다시 처리된다.
  */
 @Service
 @RequiredArgsConstructor
@@ -50,13 +51,15 @@ public class AttendanceDeadlineService {
    *   <li>결석 시각 정각부터는 남은 행이 모두 ABSENT가 됐으므로 회차를 CLOSED로 바꾼다.
    * </ol>
    *
-   * <p>없는 회차, 이미 CLOSED인 회차(다른 인스턴스가 먼저 처리), 아직 시작하지 않은 회차는 아무것도 바꾸지 않는다.
+   * <p>없는 회차, 이미 CLOSED인 회차(다른 인스턴스가 먼저 처리), 대상을 고른 뒤 그룹이 삭제된 회차, 아직 시작하지 않은 회차는
+   * 아무것도 바꾸지 않는다.
    */
   @Transactional
   public void process(Long meetingId, Instant now) {
-    Meeting meeting = meetingRepository.findById(meetingId).orElse(null);
+    Meeting meeting = meetingRepository.findByIdForUpdate(meetingId).orElse(null);
     if (meeting == null
         || meeting.getStatus() == MeetingStatus.CLOSED
+        || meeting.getGroup().getDeletedAt() != null
         || !meeting.hasStartedAt(now)) {
       return;
     }

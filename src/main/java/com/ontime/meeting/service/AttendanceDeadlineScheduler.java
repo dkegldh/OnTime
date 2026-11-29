@@ -1,12 +1,12 @@
-package com.ontime.meeting.scheduler;
+package com.ontime.meeting.service;
 
-import com.ontime.meeting.service.AttendanceDeadlineService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -44,6 +44,10 @@ public class AttendanceDeadlineScheduler {
     for (Long meetingId : meetingIds) {
       try {
         attendanceDeadlineService.process(meetingId, now);
+      } catch (OptimisticLockingFailureException e) {
+        // 도착 버튼과 같은 참석 행을 동시에 바꾼 경우. 설계상 예상된 충돌이라 한 줄만 남긴다.
+        failed++;
+        log.info("지각/결석 처리 중 동시 변경 충돌, 다음 실행에서 다시 처리합니다. meetingId={}", meetingId);
       } catch (RuntimeException e) {
         failed++;
         log.warn("지각/결석 처리 실패, 다음 실행에서 다시 처리합니다. meetingId={}", meetingId, e);

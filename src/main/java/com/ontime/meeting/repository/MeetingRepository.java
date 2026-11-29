@@ -8,7 +8,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -66,4 +68,12 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
       """)
   List<Long> findIdsToProcess(
       @Param("statuses") Collection<MeetingStatus> statuses, @Param("now") Instant now);
+
+  /**
+   * 회차를 {@code SELECT ... FOR UPDATE} 로 읽는다. 지각/결석 스케줄러가 회차 하나를 처리하는 동안 다른 인스턴스의 처리를 기다리게
+   * 한다. (meetings 에는 {@code @Version} 이 없어, 잠그지 않으면 늦게 커밋한 쪽이 CLOSED를 ONGOING으로 덮어쓸 수 있다)
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select m from Meeting m join fetch m.group where m.id = :id")
+  Optional<Meeting> findByIdForUpdate(@Param("id") Long id);
 }
