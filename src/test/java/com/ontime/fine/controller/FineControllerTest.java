@@ -1,5 +1,6 @@
 package com.ontime.fine.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -588,16 +589,19 @@ class FineControllerTest {
   @Test
   @DisplayName("원장 내역: CHARGE 항목은 부과한 회차 id 를 주고 refLedgerId 는 null 이다")
   void ledger_chargeItem_hasMeetingIdAndNullRef() throws Exception {
-    // given
+    // given: 원장 행만 하나 먼저 넣어 회차 id 와 원장 id 가 어긋나게 한다 (시퀀스는 테스트 사이에 이어지므로 우연히 같을 수 있음)
+    insertLedger("PAYMENT", owner, 1000, null);
     Long chargeId = chargeLate(group, member);
     Long meetingId =
         transactionTemplate.execute(
             s -> fineLedgerRepository.findById(chargeId).orElseThrow().getMeeting().getId());
+    assertThat(meetingId).isNotEqualTo(chargeId);
 
     // when, then
     ledger(member, group.getId(), "")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.items[0].id").value(chargeId))
+        .andExpect(jsonPath("$.items[0].type").value("CHARGE"))
         .andExpect(jsonPath("$.items[0].meetingId").value(meetingId))
         .andExpect(jsonPath("$.items[0].refLedgerId").value(nullValue()));
   }
