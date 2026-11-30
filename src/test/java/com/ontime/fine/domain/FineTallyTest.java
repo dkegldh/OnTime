@@ -113,9 +113,11 @@ class FineTallyTest {
 
   @Test
   @DisplayName("원장 행이 없으면 모든 값이 0이다")
-  void empty_allZero() {
+  void new_withoutRows_allZero() {
+    // given, when
     FineTally tally = new FineTally();
 
+    // then
     assertThat(tally.lateCount()).isZero();
     assertThat(tally.absentCount()).isZero();
     assertThat(tally.penaltyCount()).isZero();
@@ -127,10 +129,15 @@ class FineTallyTest {
 
   @Test
   @DisplayName("사유가 없는 CHARGE는 계산하지 않고 IllegalStateException을 던진다")
-  void add_chargeWithoutReason_throws() {
+  void add_chargeWithoutReason_throwsAndKeepsTally() {
+    // given
     FineTally tally = new FineTally();
 
+    // when, then
     assertThatThrownBy(() -> tally.add(FineLedgerType.CHARGE, null, FineType.MONEY, 1, 3000))
-        .isInstanceOf(IllegalStateException.class);
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("사유가 없는 CHARGE");
+    assertThat(tally.chargedAmount()).isZero();
+    assertThat(tally.balance()).isZero();
   }
 }

@@ -31,6 +31,8 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -314,15 +316,19 @@ class FineControllerTest {
   }
 
   @Test
-  @DisplayName("현재 멤버는 참여 순, 나간 사용자는 그 뒤에 userId 오름차순이다")
+  @DisplayName("현재 멤버는 userId 순이 아니라 참여 순, 나간 사용자는 그 뒤에 원장 기록 순이 아니라 userId 오름차순이다")
   void summary_order_currentByJoinThenFormerByUserId() throws Exception {
-    // given: 나중에 가입한 사용자를 먼저 참여시켜 참여 순과 userId 순을 다르게 만든다
+    // given: userId 는 formerA < formerB < small < big
     User formerA = saveUser("전멤버A");
     User formerB = saveUser("전멤버B");
-    User late = saveUser("늦게참여");
-    groupMemberRepository.save(GroupMember.member(group, late));
+    User small = saveUser("작은id");
+    User big = saveUser("큰id");
+    // 참여 순은 userId 와 반대로: big, small, formerB, formerA
+    groupMemberRepository.save(GroupMember.member(group, big));
+    groupMemberRepository.save(GroupMember.member(group, small));
     groupMemberRepository.save(GroupMember.member(group, formerB));
     groupMemberRepository.save(GroupMember.member(group, formerA));
+    // 원장 기록 순도 userId 와 반대로: formerB 먼저
     chargeLate(group, formerB);
     chargeLate(group, formerA);
     leave(formerB);
@@ -337,11 +343,13 @@ class FineControllerTest {
                     contains(
                         owner.getId().intValue(),
                         member.getId().intValue(),
-                        late.getId().intValue(),
+                        big.getId().intValue(),
+                        small.getId().intValue(),
                         formerA.getId().intValue(),
                         formerB.getId().intValue())))
         .andExpect(
-            jsonPath("$.members[*].currentMember").value(contains(true, true, true, false, false)));
+            jsonPath("$.members[*].currentMember")
+                .value(contains(true, true, true, true, false, false)));
   }
 
   @Test
@@ -365,8 +373,10 @@ class FineControllerTest {
   @Test
   @DisplayName("요약: 그룹 멤버가 아니면 NOT_GROUP_MEMBER(403)")
   void summary_nonMember_forbidden() throws Exception {
+    // given
     User stranger = saveUser("외부인");
 
+    // when, then
     summary(stranger, group.getId())
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("NOT_GROUP_MEMBER"));
@@ -375,9 +385,11 @@ class FineControllerTest {
   @Test
   @DisplayName("요약: 나간 멤버는 원장 기록이 있어도 볼 수 없다 NOT_GROUP_MEMBER(403)")
   void summary_formerMember_forbidden() throws Exception {
+    // given
     chargeLate(group, member);
     leave(member);
 
+    // when, then
     summary(member, group.getId())
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("NOT_GROUP_MEMBER"));
@@ -386,12 +398,14 @@ class FineControllerTest {
   @Test
   @DisplayName("요약: 삭제된 그룹은 GROUP_NOT_FOUND(404)")
   void summary_deletedGroup_notFound() throws Exception {
+    // given
     chargeLate(group, member);
     jdbcTemplate.update(
         "update meeting_groups set deleted_at = ? where id = ?",
         Timestamp.from(MutableClockConfig.NOW),
         group.getId());
 
+    // when, then
     summary(owner, group.getId())
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("GROUP_NOT_FOUND"));
@@ -400,7 +414,11 @@ class FineControllerTest {
   @Test
   @DisplayName("요약: 없는 그룹은 GROUP_NOT_FOUND(404)")
   void summary_missingGroup_notFound() throws Exception {
-    summary(owner, group.getId() + 1000)
+    // given: 만들지 않은 그룹 id
+    Long missingGroupId = group.getId() + 1000;
+
+    // when, then
+    summary(owner, missingGroupId)
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("GROUP_NOT_FOUND"));
   }
@@ -467,9 +485,11 @@ class FineControllerTest {
   @Test
   @DisplayName("원장 내역: 남은 행이 정확히 size 개면 hasNext=false 다")
   void ledger_exactlySizeRows_noNext() throws Exception {
+    // given
     chargeLate(group, member);
     chargeLate(group, member);
 
+    // when, then
     ledger(member, group.getId(), "?size=2")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.items", hasSize(2)))
@@ -511,29 +531,109 @@ class FineControllerTest {
   @ValueSource(ints = {0, 51})
   @DisplayName("원장 내역: size 가 1~50 밖이면 VALIDATION_FAILED(400)")
   void ledger_sizeOutOfRange_badRequest(int size) throws Exception {
+    // when, then
     ledger(member, group.getId(), "?size=" + size)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
   }
 
-  @ParameterizedTest
-  @ValueSource(ints = {1, 50})
-  @DisplayName("원장 내역: size 경계값 1, 50 은 허용한다")
-  void ledger_sizeBoundary_ok(int size) throws Exception {
+  @Test
+  @DisplayName("원장 내역: size=1 (하한) 이면 최신 1건과 다음 커서를 준다")
+  void ledger_sizeOne_returnsNewestWithNext() throws Exception {
+    // given
+    chargeLate(group, member);
+    Long newest = chargeLate(group, member);
+
+    // when, then
+    ledger(member, group.getId(), "?size=1")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[*].id").value(contains(newest.intValue())))
+        .andExpect(jsonPath("$.hasNext").value(true))
+        .andExpect(jsonPath("$.nextCursor").value(newest));
+  }
+
+  @Test
+  @DisplayName("원장 내역: size=50 (상한) 은 허용하고 2건이면 전부 준다")
+  void ledger_sizeFifty_returnsAll() throws Exception {
+    // given
     chargeLate(group, member);
     chargeLate(group, member);
 
-    ledger(member, group.getId(), "?size=" + size)
+    // when, then
+    ledger(member, group.getId(), "?size=50")
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.items", hasSize(Math.min(size, 2))))
-        .andExpect(jsonPath("$.hasNext").value(size == 1));
+        .andExpect(jsonPath("$.items", hasSize(2)))
+        .andExpect(jsonPath("$.hasNext").value(false));
+  }
+
+  @Test
+  @DisplayName("원장 내역: size 를 주지 않으면 20건씩 준다 (21건 중 최신 20건, 다음 커서는 20번째 id)")
+  void ledger_withoutSize_defaultsToTwenty() throws Exception {
+    // given: PAYMENT 21건 (id 오름차순으로 쌓임)
+    List<Long> ids = new ArrayList<>();
+    for (int i = 0; i < 21; i++) {
+      ids.add(insertLedger("PAYMENT", member, 1000, null));
+    }
+    Long twentiethNewest = ids.get(1);
+
+    // when, then
+    ledger(member, group.getId(), "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items", hasSize(20)))
+        .andExpect(jsonPath("$.items[0].id").value(ids.get(20)))
+        .andExpect(jsonPath("$.hasNext").value(true))
+        .andExpect(jsonPath("$.nextCursor").value(twentiethNewest));
+  }
+
+  @Test
+  @DisplayName("원장 내역: CHARGE 항목은 부과한 회차 id 를 주고 refLedgerId 는 null 이다")
+  void ledger_chargeItem_hasMeetingIdAndNullRef() throws Exception {
+    // given
+    Long chargeId = chargeLate(group, member);
+    Long meetingId =
+        transactionTemplate.execute(
+            s -> fineLedgerRepository.findById(chargeId).orElseThrow().getMeeting().getId());
+
+    // when, then
+    ledger(member, group.getId(), "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items[0].id").value(chargeId))
+        .andExpect(jsonPath("$.items[0].meetingId").value(meetingId))
+        .andExpect(jsonPath("$.items[0].refLedgerId").value(nullValue()));
+  }
+
+  @Test
+  @DisplayName("원장 내역: 나간 멤버는 원장 기록이 있어도 볼 수 없다 NOT_GROUP_MEMBER(403)")
+  void ledger_formerMember_forbidden() throws Exception {
+    // given
+    chargeLate(group, member);
+    leave(member);
+
+    // when, then
+    ledger(member, group.getId(), "")
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("NOT_GROUP_MEMBER"));
+  }
+
+  @Test
+  @DisplayName("원장 내역: 없는 그룹은 GROUP_NOT_FOUND(404)")
+  void ledger_missingGroup_notFound() throws Exception {
+    // given: 만들지 않은 그룹 id
+    Long missingGroupId = group.getId() + 1000;
+
+    // when, then
+    ledger(owner, missingGroupId, "")
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("GROUP_NOT_FOUND"));
   }
 
   @Test
   @DisplayName("원장 내역: 그룹 멤버가 아니면 NOT_GROUP_MEMBER(403)")
   void ledger_nonMember_forbidden() throws Exception {
+    // given
     User stranger = saveUser("외부인");
 
+    // when, then
     ledger(stranger, group.getId(), "")
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("NOT_GROUP_MEMBER"));
@@ -542,11 +642,13 @@ class FineControllerTest {
   @Test
   @DisplayName("원장 내역: 삭제된 그룹은 GROUP_NOT_FOUND(404)")
   void ledger_deletedGroup_notFound() throws Exception {
+    // given
     jdbcTemplate.update(
         "update meeting_groups set deleted_at = ? where id = ?",
         Timestamp.from(MutableClockConfig.NOW),
         group.getId());
 
+    // when, then
     ledger(owner, group.getId(), "")
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("GROUP_NOT_FOUND"));
