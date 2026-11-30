@@ -125,6 +125,15 @@ public class GroupMemberService {
     return CursorResponse.of(fetched, size, GroupMemberSummary::memberId);
   }
 
+  /**
+   * 그룹 멤버 전원(참여 순). 다른 도메인 서비스가 멤버 검사를 마친 뒤 호출한다. (권한 검사를 하지 않는다)
+   *
+   * <p>벌금 요약처럼 페이지네이션하지 않는 화면에 쓴다. 그룹 인원이 적다고 가정한다.
+   */
+  public List<GroupMemberSummary> listAllMembers(Long groupId) {
+    return groupMemberRepository.findAllByGroupId(groupId);
+  }
+
   private String newUniqueCode() {
     for (int attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
       String code = inviteCodeGenerator.generate();

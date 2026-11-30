@@ -2,11 +2,14 @@ package com.ontime.fine.repository;
 
 import com.ontime.fine.domain.FineLedger;
 import com.ontime.fine.domain.FineLedgerType;
+import com.ontime.fine.dto.FineLedgerAggregate;
+import com.ontime.fine.dto.FineLedgerItem;
 import jakarta.persistence.QueryHint;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.Repository;
@@ -44,4 +47,38 @@ public interface FineLedgerRepository extends Repository<FineLedger, Long> {
   /** 회차의 원장 행을 기록 순으로. */
   @Query("select l from FineLedger l where l.meeting.id = :meetingId order by l.id asc")
   List<FineLedger> findByMeetingId(@Param("meetingId") Long meetingId);
+
+  /**
+   * 그룹 원장을 (사용자, 유형, 사유, 회차 벌금 유형) 으로 묶어 행 수와 금액 합을 센다. 벌금 요약에 쓴다. 회차가 없는 행(WAIVE/PAYMENT
+   * 일 수 있음)도 빠지지 않도록 회차는 left join 한다.
+   */
+  @Query(
+      """
+      select new com.ontime.fine.dto.FineLedgerAggregate(
+          u.id, u.nickname, u.profileImageUrl, l.type, l.reason, m.fineRule.fineType,
+          count(l), sum(l.amount))
+      from FineLedger l join l.user u left join l.meeting m
+      where l.group.id = :groupId
+      group by u.id, u.nickname, u.profileImageUrl, l.type, l.reason, m.fineRule.fineType
+      """)
+  List<FineLedgerAggregate> aggregateByGroupId(@Param("groupId") Long groupId);
+
+  /**
+   * 그룹 원장을 id 내림차순(최신순)으로 {@code cursor} 다음부터 조회한다. {@code userId} 가 있으면 그 사용자의 행만.
+   */
+  @Query(
+      """
+      select new com.ontime.fine.dto.FineLedgerItem(
+          l.id, l.type, l.reason, l.amount, u.id, u.nickname, m.id, m.meetingAt, r.id, l.createdAt)
+      from FineLedger l join l.user u left join l.meeting m left join l.refLedger r
+      where l.group.id = :groupId
+        and (:userId is null or u.id = :userId)
+        and (:cursor is null or l.id < :cursor)
+      order by l.id desc
+      """)
+  List<FineLedgerItem> findPageByGroupId(
+      @Param("groupId") Long groupId,
+      @Param("userId") Long userId,
+      @Param("cursor") Long cursor,
+      Limit limit);
 }
