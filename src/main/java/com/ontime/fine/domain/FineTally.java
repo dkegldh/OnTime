@@ -49,8 +49,8 @@ public class FineTally {
     }
     chargedAmount = Math.addExact(chargedAmount, amountSum);
     switch (reason) {
-      case LATE -> lateCount += count;
-      case ABSENT -> absentCount += count;
+      case LATE -> lateCount = Math.addExact(lateCount, count);
+      case ABSENT -> absentCount = Math.addExact(absentCount, count);
     }
     if (meetingFineType == FineType.TEXT) {
       penaltyCount = Math.addExact(penaltyCount, Math.multiplyExact(count, reason.multiplier()));
