@@ -46,4 +46,15 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> 
       """)
   List<GroupMemberSummary> findPageByGroupId(
       @Param("groupId") Long groupId, @Param("cursor") Long cursor, Limit limit);
+
+  /** 그룹 멤버 전원을 참여 순(멤버 id 오름차순)으로 조회한다. */
+  @Query(
+      """
+      select new com.ontime.group.dto.GroupMemberSummary(
+          m.id, u.id, u.nickname, u.profileImageUrl, m.role, m.createdAt)
+      from GroupMember m join m.user u
+      where m.group.id = :groupId
+      order by m.id asc
+      """)
+  List<GroupMemberSummary> findAllByGroupId(@Param("groupId") Long groupId);
 }
