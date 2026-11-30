@@ -537,3 +537,74 @@ erDiagram
 | `INVALID_STATE` | 409 | 출발: READY가 아님(이미 출발 등), 약속시간 + 유예 이후(정각 포함). 도착: READY/MOVING/LATE가 아님(이미 도착, 결석, 빠지기), 약속시간 + `absent_after_minutes` 이후(정각 포함). 공통: 이 회차에 내 참석 행이 없음(시작 뒤 참여) |
 | `ARRIVE_TOO_FAR` | 400 | 도착: 약속 장소와의 거리가 `arrival_radius_m` 보다 멂 |
 | `CONCURRENT_UPDATE` | 409 | 출발/도착: 같은 참석 행을 다른 요청이 먼저 바꿈 (`@Version` 충돌) |
+
+### 벌금
+
+| 메서드 | 경로 | 설명 | 성공 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/meeting-groups/{groupId}/fine-summary` | 사용자별 벌금 요약 | `200` |
+| `GET` | `/api/v1/meeting-groups/{groupId}/fine-ledger?cursor=&size=&userId=` | 원장 내역 (id 내림차순 = 최신순) | `200` |
+
+#### 요약 응답
+
+- `fineType`, `penaltyText` 는 그룹의 현재 규칙입니다.
+- `members` 는 현재 멤버 전원(원장 기록이 없으면 모든 값 0, 참여 순)과, 그 뒤에 원장 기록이 남은 나간 사용자(`currentMember: false`, userId 순)입니다. 요약 합계가 원장 내역과 맞도록 나간 사용자도 넣습니다. 페이지네이션하지 않습니다(그룹 인원이 적음).
+- `lateCount`, `absentCount` 는 사유가 `LATE`, `ABSENT` 인 CHARGE 수입니다.
+- `chargedAmount`, `waivedAmount`, `paidAmount` 는 CHARGE, WAIVE, PAYMENT 금액 합이고, `balance = chargedAmount − waivedAmount − paidAmount` 입니다(저장하지 않고 계산).
+- `penaltyCount` 는 벌칙(TEXT) 회차의 CHARGE를 지각 1회, 결석 2회로 환산한 횟수입니다. TEXT 여부는 그룹의 현재 값이 아니라 **회차에 복사된 규칙**으로 봅니다. MONEY 회차의 CHARGE는 세지 않습니다.
+- 면제(WAIVE)가 횟수(`lateCount`, `absentCount`, `penaltyCount`)를 줄이는지는 Phase 5 "벌금 면제"에서 정합니다. 지금은 금액만 뺍니다.
+
+```json
+{
+  "fineType": "MONEY",
+  "penaltyText": null,
+  "members": [
+    {
+      "userId": 10,
+      "nickname": "방장",
+      "profileImageUrl": null,
+      "currentMember": true,
+      "lateCount": 1,
+      "absentCount": 1,
+      "penaltyCount": 0,
+      "chargedAmount": 9000,
+      "waivedAmount": 0,
+      "paidAmount": 0,
+      "balance": 9000
+    }
+  ]
+}
+```
+
+#### 원장 내역 응답
+
+`size` 는 1~50, 기본 20입니다. 커서는 원장 `id` 이고, 다음 페이지는 `cursor = nextCursor` 로 요청합니다. `userId` 를 주면 그 사용자의 행만 줍니다(나간 사용자 포함). `reason` 은 CHARGE가 아니면, `meetingId`/`meetingAt` 은 회차가 없는 행이면, `refLedgerId` 는 WAIVE가 아니면 `null` 입니다.
+
+```json
+{
+  "items": [
+    {
+      "id": 21,
+      "type": "CHARGE",
+      "reason": "ABSENT",
+      "amount": 6000,
+      "userId": 10,
+      "nickname": "방장",
+      "meetingId": 7,
+      "meetingAt": "2026-12-04T10:00:00Z",
+      "refLedgerId": null,
+      "createdAt": "2026-12-04T11:00:00Z"
+    }
+  ],
+  "nextCursor": null,
+  "hasNext": false
+}
+```
+
+#### 에러
+
+| 코드 | 상태 | 언제 |
+| --- | --- | --- |
+| `GROUP_NOT_FOUND` | 404 | 요약/내역: 없거나 삭제된 그룹 |
+| `NOT_GROUP_MEMBER` | 403 | 요약/내역: 그룹 멤버가 아님 (나간 멤버 포함) |
+| `VALIDATION_FAILED` | 400 | 내역: `size` 가 1~50 밖 |
