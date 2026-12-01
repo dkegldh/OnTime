@@ -18,6 +18,7 @@ import lombok.NoArgsConstructor;
 public class User extends BaseTimeEntity {
 
   public static final int NICKNAME_MAX_LENGTH = 20;
+  public static final int PROFILE_IMAGE_URL_MAX_LENGTH = 255;
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -26,13 +27,20 @@ public class User extends BaseTimeEntity {
   @Column(nullable = false, length = NICKNAME_MAX_LENGTH)
   private String nickname;
 
+  @Column(length = PROFILE_IMAGE_URL_MAX_LENGTH)
   private String profileImageUrl;
 
-  private User(String nickname) {
+  private User(String nickname, String profileImageUrl) {
     this.nickname = nickname;
+    this.profileImageUrl = profileImageUrl;
   }
 
   public static User create(String nickname) {
-    return new User(nickname);
+    return new User(nickname, null);
+  }
+
+  /** 소셜 로그인으로 처음 가입한 사용자. 닉네임과 프로필 이미지는 제공자에서 받은 초깃값이다. */
+  public static User create(String nickname, String profileImageUrl) {
+    return new User(nickname, profileImageUrl);
   }
 }
