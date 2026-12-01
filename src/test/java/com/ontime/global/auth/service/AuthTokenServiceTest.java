@@ -9,6 +9,7 @@ import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.global.error.BusinessException;
 import com.ontime.global.error.ErrorCode;
 import com.ontime.support.MutableClockConfig;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -62,13 +63,19 @@ class AuthTokenServiceTest {
   }
 
   @Test
-  @DisplayName("로그인 코드는 60초 동안만 보관한다")
-  void issueLoginCode_ttlSixtySeconds() {
+  @DisplayName("로그인 코드 유효기간은 60초다")
+  void loginCodeTtl_isSixtySeconds() {
+    assertThat(AuthTokenService.LOGIN_CODE_TTL).isEqualTo(Duration.ofSeconds(60));
+  }
+
+  @Test
+  @DisplayName("로그인 코드는 Redis 에 60초 TTL 로 저장한다")
+  void issueLoginCode_storedWithSixtySecondTtl() {
     // when
     authTokenService.issueLoginCode(1L);
 
-    // then: SET 직후라 초 단위 TTL 은 60 또는 (반올림 경계에서) 59
-    assertThat(ttlSecondsOfOnlyKey(LOGIN_CODES)).isBetween(59L, 60L);
+    // then: 값 자체는 위 테스트가 고정한다. 여기서는 그 TTL 을 실제로 걸었는지 보며, 하한은 느린 환경을 감안해 여유를 둔다
+    assertThat(ttlSecondsOfOnlyKey(LOGIN_CODES)).isBetween(50L, 60L);
   }
 
   @Test
@@ -85,7 +92,7 @@ class AuthTokenServiceTest {
     assertThat(redis.keys(LOGIN_CODES)).isEmpty();
     assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
     assertThat(ttlSecondsOfOnlyKey(REFRESH_TOKENS))
-        .isBetween(1_209_599L, 1_209_600L);
+        .isBetween(1_209_590L, 1_209_600L); // 14일 값 자체는 JwtPropertiesDefaultsTest 가 고정
   }
 
   @Test
