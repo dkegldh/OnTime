@@ -93,6 +93,24 @@ class OAuth2LoginHandlerTest {
   }
 
   @Test
+  @DisplayName("가입 중 서버 오류(server_error)도 WARN 로그만 남기고 error=login_failed 로 리다이렉트한다")
+  void onFailure_serverError_redirectsWithLoginFailed() throws Exception {
+    // given
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    OAuth2AuthenticationException serverError =
+        new OAuth2AuthenticationException(
+            new OAuth2Error(SocialOAuth2UserService.SERVER_ERROR),
+            new IllegalStateException("DB down"));
+
+    // when
+    failureHandler.onAuthenticationFailure(new MockHttpServletRequest(), response, serverError);
+
+    // then
+    assertThat(response.getRedirectedUrl())
+        .isEqualTo("https://app.ontime.test/oauth/callback?error=login_failed");
+  }
+
+  @Test
   @DisplayName("OAuth2 가 아닌 인증 실패도 error=login_failed 로 리다이렉트한다")
   void onFailure_otherAuthenticationError_redirectsWithLoginFailed() throws Exception {
     // given
