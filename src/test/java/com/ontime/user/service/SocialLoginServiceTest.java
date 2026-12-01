@@ -30,6 +30,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
 
 /**
  * 소셜 로그인 가입/재로그인 통합 테스트. 동시 첫 로그인 경합을 재현하려고 스레드마다 별도 트랜잭션이어야 하므로 클래스에 {@code
@@ -37,7 +38,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
+@TestPropertySource(
+    properties = "spring.datasource.hikari.maximum-pool-size=" + SocialLoginServiceTest.POOL_SIZE)
 class SocialLoginServiceTest {
+
+  /**
+   * 커넥션 풀을 동시 요청 수보다 작게 고정한다. 요청 하나가 커넥션을 둘 이상 쥐면(트랜잭션 밖 조회가 커넥션을 쥔 채 가입 트랜잭션이 하나
+   * 더 요구) 동시 첫 로그인 테스트가 풀 고갈로 멈춰 실패한다. 풀 기본값이 바뀌어도 이 회귀를 잡도록 명시한다.
+   */
+  static final int POOL_SIZE = 5;
 
   private static final int THREADS = 10;
 
@@ -121,6 +130,44 @@ class SocialLoginServiceTest {
   }
 
   @Test
+  @DisplayName("같은 제공자라도 식별자가 다르면 다른 사용자다")
+  void login_sameProviderDifferentId_differentUsers() {
+    // given
+    Long firstUserId = socialLoginService.login(kakao("1001", "첫째", null)).userId();
+
+    // when
+    SocialLoginResult second = socialLoginService.login(kakao("1002", "둘째", null));
+
+    // then
+    assertThat(second.newUser()).isTrue();
+    assertThat(second.userId()).isNotEqualTo(firstUserId);
+    assertThat(userRepository.count()).isEqualTo(2);
+  }
+
+  @Test
+  @DisplayName("경계 길이(이모지 닉네임 20자, 이미지 URL 255자, 식별자 255자)로 가입해도 DB 컬럼에 그대로 저장된다")
+  void login_boundaryLengthProfile_persists() {
+    // given
+    String nickname = "😀".repeat(20);
+    String imageUrl = "https://img.example.com/" + "a".repeat(255 - 24);
+    String providerUserId = "9".repeat(255);
+
+    // when
+    SocialLoginResult result =
+        socialLoginService.login(
+            SocialProfile.of(SocialProvider.GOOGLE, providerUserId, nickname, imageUrl));
+
+    // then
+    User user = userRepository.findById(result.userId()).orElseThrow();
+    assertThat(user.getNickname()).isEqualTo(nickname);
+    assertThat(user.getProfileImageUrl()).isEqualTo(imageUrl).hasSize(255);
+    assertThat(
+            socialAccountRepository.findUserIdByProviderAndProviderUserId(
+                SocialProvider.GOOGLE, providerUserId))
+        .contains(result.userId());
+  }
+
+  @Test
   @DisplayName("같은 소셜 계정의 첫 로그인이 동시에 10번 와도 모두 같은 사용자로 성공하고, 새 사용자는 1번만 만든다")
   void login_concurrentFirstLogin_singleUser() throws Exception {
     // when
@@ -171,6 +218,7 @@ class SocialLoginServiceTest {
                     userId))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("social_accounts_provider_check");
+    assertThat(socialAccountRepository.count()).isZero();
   }
 
   private static String constraintNameOf(Throwable e) {

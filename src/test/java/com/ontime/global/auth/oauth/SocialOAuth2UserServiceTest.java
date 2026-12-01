@@ -116,4 +116,21 @@ class SocialOAuth2UserServiceTest {
         .isEqualTo(OAuth2ProfileExtractor.INVALID_USER_INFO);
     verifyNoInteractions(socialLoginService);
   }
+
+  @Test
+  @DisplayName("가입/조회 중 서버 오류가 나면 원인을 담은 server_error 인증 실패로 바꿔 실패 핸들러로 가게 한다")
+  void loadUser_loginServerError_wrappedAsServerError() {
+    // given
+    OAuth2UserRequest request = requestFor("kakao");
+    given(userInfoClient.loadUser(request)).willReturn(providerUser(Map.of("id", 4012345678L)));
+    IllegalStateException dbDown = new IllegalStateException("DB down");
+    given(socialLoginService.login(any())).willThrow(dbDown);
+
+    // when, then
+    assertThatThrownBy(() -> service.loadUser(request))
+        .isInstanceOf(OAuth2AuthenticationException.class)
+        .hasCause(dbDown)
+        .extracting(e -> ((OAuth2AuthenticationException) e).getError().getErrorCode())
+        .isEqualTo(SocialOAuth2UserService.SERVER_ERROR);
+  }
 }

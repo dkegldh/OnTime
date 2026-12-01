@@ -87,6 +87,35 @@ class OAuth2ProfileExtractorTest {
   }
 
   @Test
+  @DisplayName("카카오 프로필 동의를 거부해 kakao_account 에 profile 이 없으면 기본 닉네임, 이미지 null")
+  void extract_kakaoAccountWithoutProfile_defaultNicknameAndNoImage() {
+    // given
+    Map<String, Object> attributes =
+        Map.of("id", 777L, "kakao_account", Map.of("profile_nickname_needs_agreement", true));
+
+    // when
+    SocialProfile profile = OAuth2ProfileExtractor.extract("kakao", attributes);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("사용자");
+    assertThat(profile.profileImageUrl()).isNull();
+  }
+
+  @Test
+  @DisplayName("카카오 응답에 id 가 없으면 invalid_user_info 로 실패한다")
+  void extract_kakaoWithoutId_failsWithInvalidUserInfo() {
+    // given
+    Map<String, Object> attributes =
+        Map.of("kakao_account", Map.of("profile", Map.of("nickname", "친구")));
+
+    // when, then
+    assertThatThrownBy(() -> OAuth2ProfileExtractor.extract("kakao", attributes))
+        .isInstanceOf(OAuth2AuthenticationException.class)
+        .extracting(e -> ((OAuth2AuthenticationException) e).getError().getErrorCode())
+        .isEqualTo(OAuth2ProfileExtractor.INVALID_USER_INFO);
+  }
+
+  @Test
   @DisplayName("구글 sub 가 없으면 invalid_user_info 로 로그인을 실패시킨다")
   void extract_googleWithoutSub_failsWithInvalidUserInfo() {
     assertThatThrownBy(() -> OAuth2ProfileExtractor.extract("google", Map.of("name", "이름")))

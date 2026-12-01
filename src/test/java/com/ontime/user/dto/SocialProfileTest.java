@@ -134,8 +134,39 @@ class SocialProfileTest {
   }
 
   @Test
+  @DisplayName("앞 공백을 먼저 지운 뒤 자르므로, 앞에 공백이 있는 20자 닉네임은 20자를 모두 유지한다")
+  void of_leadingSpacesPlusTwentyChars_keepsAllTwenty() {
+    // when
+    SocialProfile profile = profile("   가나다라마바사아자차카타파하가나다라마바", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마바");
+  }
+
+  @Test
+  @DisplayName("전각 공백(U+3000)도 앞뒤 공백으로 보고 지운다")
+  void of_nicknameWithIdeographicSpaces_stripped() {
+    // when
+    SocialProfile profile = profile("\u3000지각대장\u3000", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("프로필 이미지 URL 앞뒤 공백은 지운다")
+  void of_imageUrlWithSurroundingSpaces_stripped() {
+    // when
+    SocialProfile profile = profile("닉", "  https://k.kakaocdn.net/a.jpg  ");
+
+    // then
+    assertThat(profile.profileImageUrl()).isEqualTo("https://k.kakaocdn.net/a.jpg");
+  }
+
+  @Test
   @DisplayName("제공자 사용자 식별자가 없으면 거절한다")
   void of_nullProviderUserId_rejected() {
+    // when, then
     assertThatThrownBy(() -> SocialProfile.of(SocialProvider.GOOGLE, null, "닉", null))
         .isInstanceOf(IllegalArgumentException.class);
   }
@@ -143,18 +174,25 @@ class SocialProfileTest {
   @Test
   @DisplayName("제공자 사용자 식별자가 공백이면 거절한다")
   void of_blankProviderUserId_rejected() {
+    // when, then
     assertThatThrownBy(() -> SocialProfile.of(SocialProvider.GOOGLE, " ", "닉", null))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
-  @DisplayName("제공자 사용자 식별자는 255자까지 받고 256자면 거절한다")
-  void of_providerUserIdLengthBoundary() {
+  @DisplayName("제공자 사용자 식별자는 255자까지 받는다")
+  void of_providerUserIdOf255Chars_accepted() {
     // when
     SocialProfile profile = SocialProfile.of(SocialProvider.GOOGLE, "1".repeat(255), "닉", null);
 
     // then
-    assertThat(profile.providerUserId()).hasSize(255);
+    assertThat(profile.providerUserId()).isEqualTo("1".repeat(255));
+  }
+
+  @Test
+  @DisplayName("제공자 사용자 식별자가 256자면 거절한다")
+  void of_providerUserIdOf256Chars_rejected() {
+    // when, then
     assertThatThrownBy(
             () -> SocialProfile.of(SocialProvider.GOOGLE, "1".repeat(256), "닉", null))
         .isInstanceOf(IllegalArgumentException.class);
