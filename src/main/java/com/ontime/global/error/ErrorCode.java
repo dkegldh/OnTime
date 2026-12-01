@@ -9,6 +9,8 @@ import org.springframework.http.HttpStatus;
 public enum ErrorCode {
   VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "입력값을 확인해 주세요."),
   UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요."),
+  INVALID_LOGIN_CODE(HttpStatus.UNAUTHORIZED, "로그인 정보가 만료됐어요. 다시 로그인해 주세요."),
+  INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "로그인이 만료됐어요. 다시 로그인해 주세요."),
   NOT_GROUP_MEMBER(HttpStatus.FORBIDDEN, "그룹 멤버만 할 수 있어요."),
   OWNER_ONLY(HttpStatus.FORBIDDEN, "방장만 할 수 있어요."),
   INVALID_INVITE_CODE(HttpStatus.NOT_FOUND, "초대 코드를 찾을 수 없어요."),
