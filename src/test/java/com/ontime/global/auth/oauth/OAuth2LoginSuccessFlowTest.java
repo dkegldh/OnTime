@@ -5,10 +5,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import com.ontime.TestcontainersConfiguration;
+import com.ontime.global.auth.jwt.JwtProvider;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
@@ -29,6 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.util.UriComponents;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /**
@@ -43,6 +47,7 @@ class OAuth2LoginSuccessFlowTest {
 
   @Autowired private MockMvc mockMvc;
   @Autowired private OAuth2AuthorizedClientService authorizedClientService;
+  @Autowired private JwtProvider jwtProvider;
 
   @MockitoBean
   private OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest> tokenResponseClient;
@@ -75,23 +80,53 @@ class OAuth2LoginSuccessFlowTest {
     return URLDecoder.decode(encoded, StandardCharsets.UTF_8);
   }
 
-  @Test
-  @DisplayName("시작한 로그인의 state 로 콜백이 오면 성공 핸들러가 프론트 콜백으로 newUser 를 붙여 리다이렉트한다")
-  void callback_validState_redirectsToSuccessWithNewUser() throws Exception {
-    // given
-    doReturn(new SocialLoginUser(1L, true)).when(socialOAuth2UserService).loadUser(any());
+  /** 시작한 로그인의 state 로 콜백을 보내고, 성공 리다이렉트 주소를 돌려준다. */
+  private UriComponents completeLogin() throws Exception {
     MockHttpSession session = new MockHttpSession();
     String state = startLogin(session);
+    String location =
+        mockMvc
+            .perform(
+                get("/login/oauth2/code/kakao")
+                    .session(session)
+                    .param("code", "provider-code")
+                    .param("state", state))
+            .andExpect(status().is3xxRedirection())
+            .andReturn()
+            .getResponse()
+            .getRedirectedUrl();
+    return UriComponentsBuilder.fromUriString(location).build();
+  }
 
-    // when, then
-    mockMvc
-        .perform(
-            get("/login/oauth2/code/kakao")
-                .session(session)
-                .param("code", "provider-code")
-                .param("state", state))
-        .andExpect(status().is3xxRedirection())
-        .andExpect(redirectedUrl("http://localhost:5173/oauth/callback?newUser=true"));
+  @Test
+  @DisplayName("시작한 로그인의 state 로 콜백이 오면 프론트 콜백으로 로그인 코드와 newUser 를 붙여 리다이렉트하고, 그 코드로 그 사용자의 토큰을 받는다")
+  void callback_validState_redirectsWithExchangeableLoginCode() throws Exception {
+    // given
+    doReturn(new SocialLoginUser(1L, true)).when(socialOAuth2UserService).loadUser(any());
+
+    // when
+    UriComponents redirect = completeLogin();
+
+    // then: 프론트 콜백 주소, 첫 로그인 표시, 43자 base64url 코드
+    assertThat(redirect.getScheme() + "://" + redirect.getHost() + ":" + redirect.getPort()
+            + redirect.getPath())
+        .isEqualTo("http://localhost:5173/oauth/callback");
+    assertThat(redirect.getQueryParams().getFirst("newUser")).isEqualTo("true");
+    String code = redirect.getQueryParams().getFirst("code");
+    assertThat(code).matches("[A-Za-z0-9_-]{43}");
+    String accessToken =
+        JsonPath.read(
+            mockMvc
+                .perform(
+                    post("/api/v1/auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"" + code + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(),
+            "$.accessToken");
+    assertThat(jwtProvider.verify(accessToken)).isEqualTo(1L);
   }
 
   @Test
@@ -99,17 +134,11 @@ class OAuth2LoginSuccessFlowTest {
   void callback_success_doesNotStoreProviderToken() throws Exception {
     // given
     doReturn(new SocialLoginUser(1L, false)).when(socialOAuth2UserService).loadUser(any());
-    MockHttpSession session = new MockHttpSession();
-    String state = startLogin(session);
 
     // when: 로그인 자체는 성공해야 저장 여부를 볼 의미가 있다
-    mockMvc
-        .perform(
-            get("/login/oauth2/code/kakao")
-                .session(session)
-                .param("code", "provider-code")
-                .param("state", state))
-        .andExpect(redirectedUrl("http://localhost:5173/oauth/callback?newUser=false"));
+    UriComponents redirect = completeLogin();
+    assertThat(redirect.getPath()).isEqualTo("/oauth/callback");
+    assertThat(redirect.getQueryParams().getFirst("newUser")).isEqualTo("false");
 
     // then: 기본 저장소였다면 (kakao, principal 이름 "1") 로 저장된다
     assertThat(authorizedClientService.<OAuth2AuthorizedClient>loadAuthorizedClient("kakao", "1"))

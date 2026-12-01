@@ -266,14 +266,67 @@ REST API가 아니라 브라우저가 이동하는 흐름입니다. Spring Secur
 | --- | --- | --- |
 | 시작 | `GET /oauth2/authorization/{google\|kakao}` | 제공자 인가 페이지로 리다이렉트(`state` 포함) |
 | 콜백 | `GET /login/oauth2/code/{google\|kakao}` | 제공자가 돌려보내는 주소. 토큰 교환, 사용자 정보 조회, 가입/로그인 |
-| 성공 | → `{app.frontend-url}/oauth/callback?newUser={true\|false}` | `newUser=true` 면 첫 로그인. 프론트가 닉네임 설정 화면을 띄웁니다(소셜 닉네임을 미리 채움) |
+| 성공 | → `{app.frontend-url}/oauth/callback?code={로그인 코드}&newUser={true\|false}` | `code` 는 1회용 로그인 코드로, 아래 `POST /api/v1/auth/token` 으로 토큰과 바꿉니다. `newUser=true` 면 첫 로그인이고, 프론트가 닉네임 설정 화면을 띄웁니다(소셜 닉네임을 미리 채움) |
 | 실패 | → `{app.frontend-url}/oauth/callback?error=login_failed` | 동의 거부, `state` 불일치, 식별자 없음, 가입 중 서버 오류 등. 원인은 서버 로그에만 남깁니다(서버 오류는 WARN과 스택) |
 
 - 제공자에서 받은 access/refresh token은 사용자 정보 조회에만 쓰고 서버에 저장하지 않습니다. 로그인 뒤 제공자 API를 부르지 않기 때문입니다.
 - `oauth2Login` 을 켜도 인증 진입점은 그 전과 같은 `403` 입니다. Spring 기본 로그인 페이지(`/login`)로 리다이렉트하지 않습니다.
-- 토큰(JWT)을 프론트에 넘기는 방법은 "JWT 발급/재발급" 이슈에서 성공 리다이렉트에 더합니다.
 - 인가 요청(`state`)은 Spring 기본 저장소인 HTTP 세션에 잠깐 보관합니다. 인스턴스를 여러 대 띄우면 sticky session이나 공유 저장소가 필요합니다(Phase 7).
 - 설정: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` 환경 변수. 제공자 콘솔의 리다이렉트 URI는 `{서버 주소}/login/oauth2/code/{google|kakao}` 입니다.
+
+### 인증 토큰
+
+| 메서드 | 경로 | 설명 | 성공 |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/auth/token` | 로그인 코드를 토큰으로 교환 | `200` + 리프레시 쿠키 |
+| `POST` | `/api/v1/auth/reissue` | 리프레시 쿠키로 재발급(rotation) | `200` + 새 리프레시 쿠키 |
+| `POST` | `/api/v1/auth/logout` | 리프레시 토큰 폐기, 쿠키 삭제 | `204` |
+
+세 API 모두 액세스 토큰 없이 부릅니다.
+
+#### 토큰 규칙
+
+- **로그인 코드**: `SecureRandom` 256비트(base64url 43자), 60초, 한 번만 교환할 수 있습니다. 토큰을 URL(브라우저 기록, Referer)에 싣지 않으려고 코드로 넘깁니다.
+- **액세스 토큰**: JWT HS256, `sub = userId`. 발급 시각(서버 시각을 초로 내림) + 30분에 만료되고, 만료 시각 **정각부터** 거절합니다. 프론트는 메모리에만 보관합니다(localStorage 금지).
+  - 서명 키는 환경 변수 `JWT_SECRET_KEY` (UTF-8 32바이트 이상). 없거나 짧으면 애플리케이션이 뜨지 않습니다. 테스트는 실행할 때마다 랜덤 키를 씁니다.
+- **리프레시 토큰**: `SecureRandom` 256비트, 14일. 응답 본문에 싣지 않고 쿠키로만 주고받습니다.
+  - 쿠키 `refresh_token`: `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, `Max-Age=1209600`, `Secure`(`jwt.refresh-cookie-secure`, 로컬만 false)
+  - 로그인(기기)마다 따로 발급합니다. 한 기기의 로그아웃은 다른 기기에 영향이 없습니다.
+- **Redis 저장**: 로그인 코드는 `auth:login-code:{SHA-256(코드)}`, 리프레시 토큰은 `auth:refresh-token:{SHA-256(토큰)}` 키에 사용자 id를 TTL과 함께 저장합니다. 원문을 저장하지 않으므로 Redis가 유출돼도 저장된 값으로 토큰을 쓸 수 없습니다. 종류마다 키 공간이 달라 로그인 코드를 리프레시 토큰으로 쓸 수 없습니다.
+- **1회 사용(rotation)**: 교환과 재발급은 `GETDEL` 한 번으로 꺼내며 지웁니다. 같은 코드나 리프레시 토큰으로 동시에 요청해도 하나만 성공하고 나머지는 `401` 입니다.
+  - 여러 탭이 동시에 재발급하면 진 탭은 `401` 을 받습니다. 그때 브라우저 쿠키는 이미 이긴 탭이 받은 새 값이므로, **프론트는 재발급 `401` 에서 한 번만 다시 시도**합니다. (그래도 `401` 이면 로그인 화면으로)
+- **로그아웃**: 리프레시 토큰만 폐기합니다. 액세스 토큰은 블랙리스트에 넣지 않고 만료(최대 30분)까지 둡니다. 프론트는 로그아웃 때 메모리의 액세스 토큰을 버립니다.
+- **CORS**: `app.frontend-url` 출처만, `allowCredentials` 로 허용합니다. 프론트는 인증 API를 `credentials: 'include'` 로 부릅니다. 생성 API의 `Location` 헤더를 노출합니다.
+- **배포 조건**: `SameSite=Strict` 라 프론트와 API는 같은 사이트(등록 도메인, 예: `app.example.com` 과 `api.example.com`)여야 쿠키가 실립니다. 다른 사이트로 배포하면 `SameSite=None` + CSRF 토큰이 필요합니다(Phase 7에서 확인).
+
+#### 교환 요청
+
+```json
+{ "code": "Xy7...(43자)" }
+```
+
+#### 교환, 재발급 응답
+
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiJ9...",
+  "accessTokenExpiresAt": "2026-11-25T03:30:00Z"
+}
+```
+
+```
+Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; SameSite=Strict; Secure
+```
+
+#### 에러
+
+| 코드 | 상태 | 언제 |
+| --- | --- | --- |
+| `INVALID_LOGIN_CODE` | 401 | 교환: 없거나 만료됐거나 이미 쓴 코드. 리프레시 쿠키를 주지 않습니다 |
+| `INVALID_REFRESH_TOKEN` | 401 | 재발급: 쿠키 없음, 모르는 토큰, 이미 쓴(rotation된) 토큰, 로그아웃한 토큰, 만료. 쿠키 삭제(`Max-Age=0`)를 함께 보냅니다 |
+| `VALIDATION_FAILED` | 400 | 교환: `code` 가 비었거나 100자 초과 |
+
+로그아웃은 쿠키가 없거나 이미 폐기된 토큰이어도 `204` 입니다(멱등).
 
 ### 그룹
 

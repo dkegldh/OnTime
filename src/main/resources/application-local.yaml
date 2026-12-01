@@ -41,9 +41,8 @@ spring:
             user-name-attribute: id
 
 jwt:
-  secret: ${JWT_SECRET}
-  access-token-validity-seconds: 1800
-  refresh-token-validity-seconds: 1209600
+  # 로컬은 http 라 Secure 쿠키를 쓰지 않는다. (운영 기본값은 application.yaml 의 true)
+  refresh-cookie-secure: false
 
 app:
   frontend-url: http://localhost:5173

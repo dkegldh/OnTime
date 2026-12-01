@@ -19,9 +19,12 @@ public class OAuth2LoginRedirects {
     this.frontendUrl = frontendUrl;
   }
 
-  /** {@code {frontend}/oauth/callback?newUser={true|false}}. 토큰 전달은 JWT 이슈에서 붙인다. */
-  public String success(boolean newUser) {
-    return callback().queryParam("newUser", newUser).toUriString();
+  /**
+   * {@code {frontend}/oauth/callback?code={로그인 코드}&newUser={true|false}}. 토큰은 URL 에 싣지 않고, 프론트가 1회용 코드를
+   * {@code POST /api/v1/auth/token} 으로 교환한다. (코드는 base64url 이라 인코딩할 문자가 없다)
+   */
+  public String success(String loginCode, boolean newUser) {
+    return callback().queryParam("code", loginCode).queryParam("newUser", newUser).toUriString();
   }
 
   /** {@code {frontend}/oauth/callback?error=login_failed} */
