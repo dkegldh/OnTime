@@ -4,14 +4,22 @@ import com.ontime.global.auth.oauth.NonPersistingAuthorizedClientRepository;
 import com.ontime.global.auth.oauth.OAuth2LoginFailureHandler;
 import com.ontime.global.auth.oauth.OAuth2LoginSuccessHandler;
 import com.ontime.global.auth.oauth.SocialOAuth2UserService;
+import java.time.Duration;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @EnableWebSecurity
@@ -25,13 +33,19 @@ public class SecurityConfig {
   @Bean
   public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
     http
+        // 리프레시 토큰 쿠키는 SameSite=Strict 라 다른 사이트에서 시작한 요청에 실리지 않는다. 그 밖의 API 는 쿠키가 아니라
+        // 헤더로 인증하므로 CSRF 토큰을 쓰지 않는다.
         .csrf(csrf -> csrf.disable())
+        .cors(Customizer.withDefaults())
         // STATELESS 는 SecurityContext 를 세션에 저장하지 않는다는 뜻이다. 소셜 로그인의 인가 요청(state)은 Spring 기본
         // 저장소인 HTTP 세션에 잠깐 보관된다. (인스턴스를 여러 대 띄우면 공유 저장소가 필요: Phase 7)
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(auth -> auth
             .requestMatchers(
                 "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/api/v1/health")
+            .permitAll()
+            // 토큰 발급·재발급·로그아웃은 액세스 토큰 없이 부른다. (/api/** 를 인증 필수로 바꿔도 열려 있어야 함)
+            .requestMatchers("/api/v1/auth/**")
             .permitAll()
             // Phase 4(JWT) 전까지 API 인증은 @LoginUser(X-User-Id)가 담당한다.
             .requestMatchers("/api/**")
@@ -47,5 +61,25 @@ public class SecurityConfig {
             .successHandler(oauth2LoginSuccessHandler)
             .failureHandler(oauth2LoginFailureHandler));
     return http.build();
+  }
+
+  /**
+   * 프론트 주소에서 오는 요청만 허용한다. 리프레시 토큰 쿠키를 실으려면 프론트가 {@code credentials: 'include'} 로 요청하고 서버가
+   * {@code allowCredentials} 를 켜야 한다(이때 허용 출처에 {@code *} 를 쓸 수 없음). 생성 API 의 {@code Location} 헤더를 프론트가
+   * 읽을 수 있게 노출한다.
+   */
+  @Bean
+  public CorsConfigurationSource corsConfigurationSource(
+      @Value("${app.frontend-url}") String frontendUrl) {
+    CorsConfiguration config = new CorsConfiguration();
+    config.setAllowedOrigins(List.of(frontendUrl));
+    config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+    config.setAllowedHeaders(List.of("*"));
+    config.setExposedHeaders(List.of(HttpHeaders.LOCATION));
+    config.setAllowCredentials(true);
+    config.setMaxAge(Duration.ofHours(1));
+    UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+    source.registerCorsConfiguration("/api/**", config);
+    return source;
   }
 }
