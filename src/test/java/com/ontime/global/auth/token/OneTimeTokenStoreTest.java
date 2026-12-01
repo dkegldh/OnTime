@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ontime.TestcontainersConfiguration;
 import java.time.Duration;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,17 @@ class OneTimeTokenStoreTest {
   }
 
   @Test
+  @DisplayName("저장 키는 종류 접두사 + SHA-256(토큰) 소문자 hex 다 (손으로 계산한 abc 의 해시)")
+  void keyOf_knownToken_prefixPlusSha256Hex() {
+    assertThat(OneTimeTokenStore.keyOf(TokenType.REFRESH_TOKEN, "abc"))
+        .isEqualTo(
+            "auth:refresh-token:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assertThat(OneTimeTokenStore.keyOf(TokenType.LOGIN_CODE, "abc"))
+        .isEqualTo(
+            "auth:login-code:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  }
+
+  @Test
   @DisplayName("발급할 때마다 다른 토큰이다")
   void issue_twice_differentTokens() {
     // when
@@ -72,10 +84,12 @@ class OneTimeTokenStoreTest {
     String token = store.issue(TokenType.REFRESH_TOKEN, 5L, Duration.ofDays(14));
 
     // when
-    store.consume(TokenType.REFRESH_TOKEN, token);
+    Optional<Long> first = store.consume(TokenType.REFRESH_TOKEN, token);
+    Optional<Long> second = store.consume(TokenType.REFRESH_TOKEN, token);
 
     // then
-    assertThat(store.consume(TokenType.REFRESH_TOKEN, token)).isEmpty();
+    assertThat(first).contains(5L);
+    assertThat(second).isEmpty();
     assertThat(redis.keys("*")).isEmpty();
   }
 }

@@ -130,6 +130,30 @@ class AuthControllerTest {
   }
 
   @Test
+  @DisplayName("로그인 코드가 101자면 서비스까지 가지 않고 400 VALIDATION_FAILED")
+  void token_codeOf101Chars_validationFailed() throws Exception {
+    mockMvc
+        .perform(
+            post("/api/v1/auth/token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + "a".repeat(101) + "\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+  }
+
+  @Test
+  @DisplayName("로그인 코드가 100자면 길이 검증을 통과하고, 없는 코드라 401 INVALID_LOGIN_CODE")
+  void token_codeOf100Chars_passesValidation() throws Exception {
+    mockMvc
+        .perform(
+            post("/api/v1/auth/token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + "a".repeat(100) + "\"}"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("INVALID_LOGIN_CODE"));
+  }
+
+  @Test
   @DisplayName("리프레시 쿠키로 재발급하면 새 액세스 토큰과 다른 값의 새 리프레시 쿠키를 받는다")
   void reissue_validCookie_rotatesCookie() throws Exception {
     // given
@@ -174,7 +198,10 @@ class AuthControllerTest {
     mockMvc
         .perform(post("/api/v1/auth/reissue"))
         .andExpect(status().isUnauthorized())
-        .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+        .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"))
+        .andExpect(jsonPath("$.message").value("로그인이 만료됐어요. 다시 로그인해 주세요."))
+        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")))
+        .andExpect(header().string(HttpHeaders.SET_COOKIE, startsWith("refresh_token=;")));
   }
 
   @Test
@@ -213,6 +240,22 @@ class AuthControllerTest {
         .andExpect(status().isOk())
         .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, FRONTEND))
         .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+  }
+
+  @Test
+  @DisplayName("JSON 본문을 보내는 토큰 교환 preflight(Content-Type 헤더 요청)를 허용한다")
+  void preflight_tokenWithContentTypeHeader_allowed() throws Exception {
+    mockMvc
+        .perform(
+            options("/api/v1/auth/token")
+                .header(HttpHeaders.ORIGIN, FRONTEND)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "content-type"))
+        .andExpect(status().isOk())
+        .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, FRONTEND))
+        .andExpect(
+            header()
+                .string(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, containsString("content-type")));
   }
 
   @Test

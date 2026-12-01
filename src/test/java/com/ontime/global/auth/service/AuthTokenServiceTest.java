@@ -67,8 +67,8 @@ class AuthTokenServiceTest {
     // when
     authTokenService.issueLoginCode(1L);
 
-    // then: 명령 사이 지연을 감안해 55~60초
-    assertThat(ttlSecondsOfOnlyKey(LOGIN_CODES)).isBetween(55L, 60L);
+    // then: SET 직후라 초 단위 TTL 은 60 또는 (반올림 경계에서) 59
+    assertThat(ttlSecondsOfOnlyKey(LOGIN_CODES)).isBetween(59L, 60L);
   }
 
   @Test
@@ -85,7 +85,7 @@ class AuthTokenServiceTest {
     assertThat(redis.keys(LOGIN_CODES)).isEmpty();
     assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
     assertThat(ttlSecondsOfOnlyKey(REFRESH_TOKENS))
-        .isBetween(14L * 24 * 3600 - 5, 14L * 24 * 3600);
+        .isBetween(1_209_599L, 1_209_600L);
   }
 
   @Test
@@ -111,7 +111,9 @@ class AuthTokenServiceTest {
   @Test
   @DisplayName("빈 로그인 코드는 INVALID_LOGIN_CODE 로 거절한다")
   void exchange_nullCode_rejected() {
+    // when, then
     assertRejected(() -> authTokenService.exchange(null), ErrorCode.INVALID_LOGIN_CODE);
+    assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
   }
 
   @Test
@@ -121,8 +123,11 @@ class AuthTokenServiceTest {
     String refreshToken =
         authTokenService.exchange(authTokenService.issueLoginCode(1L)).refreshToken();
 
-    // when, then
+    // when, then: 거절해도 리프레시 토큰은 지워지지 않고 그대로 쓸 수 있다
     assertRejected(() -> authTokenService.exchange(refreshToken), ErrorCode.INVALID_LOGIN_CODE);
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+    assertThat(jwtProvider.verify(authTokenService.reissue(refreshToken).accessToken().token()))
+        .isEqualTo(1L);
   }
 
   @Test
@@ -157,11 +162,25 @@ class AuthTokenServiceTest {
   }
 
   @Test
-  @DisplayName("리프레시 토큰이 없거나 모르는 값이면 INVALID_REFRESH_TOKEN")
-  void reissue_missingOrUnknown_rejected() {
+  @DisplayName("리프레시 토큰이 없으면 INVALID_REFRESH_TOKEN 이고 다른 유효 토큰은 그대로다")
+  void reissue_null_rejectedWithoutTouchingOthers() {
+    // given
+    authTokenService.exchange(authTokenService.issueLoginCode(42L));
+
+    // when, then
     assertRejected(() -> authTokenService.reissue(null), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("모르는 리프레시 토큰이면 INVALID_REFRESH_TOKEN 이고 다른 유효 토큰은 그대로다")
+  void reissue_unknown_rejectedWithoutTouchingOthers() {
+    // given
+    authTokenService.exchange(authTokenService.issueLoginCode(42L));
+
+    // when, then
     assertRejected(() -> authTokenService.reissue("unknown"), ErrorCode.INVALID_REFRESH_TOKEN);
-    assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
   }
 
   @Test

@@ -139,7 +139,22 @@ class JwtProviderTest {
   @Test
   @DisplayName("JWT 형식이 아니면 거절한다")
   void verify_malformed_rejected() {
+    // when, then
     assertUnauthorized(providerAt(ISSUED), "not-a-jwt");
+  }
+
+  @Test
+  @DisplayName("토큰이 null 이면 500 이 아니라 UNAUTHORIZED 로 거절한다")
+  void verify_null_rejected() {
+    // when, then
+    assertUnauthorized(providerAt(ISSUED), null);
+  }
+
+  @Test
+  @DisplayName("토큰이 빈 문자열이면 UNAUTHORIZED 로 거절한다")
+  void verify_empty_rejected() {
+    // when, then
+    assertUnauthorized(providerAt(ISSUED), "");
   }
 
   @Test
@@ -174,6 +189,7 @@ class JwtProviderTest {
   @Test
   @DisplayName("비밀키가 31바이트면 시작할 수 없다")
   void construct_secretOf31Bytes_rejected() {
+    // when, then
     assertThatThrownBy(() -> providerAt(ISSUED, "a".repeat(31)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("JWT_SECRET_KEY");
@@ -192,13 +208,18 @@ class JwtProviderTest {
   @Test
   @DisplayName("환경 변수가 없어 자리표시자 문자열이 그대로 들어오면 시작할 수 없다")
   void construct_unresolvedPlaceholder_rejected() {
+    // when, then: "${JWT_SECRET_KEY}" 는 17바이트
     assertThatThrownBy(() -> providerAt(ISSUED, "${JWT_SECRET_KEY}"))
-        .isInstanceOf(IllegalStateException.class);
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("JWT_SECRET_KEY");
   }
 
   @Test
   @DisplayName("비밀키가 null 이면 시작할 수 없다")
   void construct_nullSecret_rejected() {
-    assertThatThrownBy(() -> providerAt(ISSUED, null)).isInstanceOf(IllegalStateException.class);
+    // when, then
+    assertThatThrownBy(() -> providerAt(ISSUED, null))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("JWT_SECRET_KEY");
   }
 }
