@@ -31,6 +31,7 @@ enum은 `VARCHAR` + `CHECK` 제약으로 저장합니다.
 
 ```mermaid
 erDiagram
+    users ||--o{ social_accounts : "소셜 로그인"
     users ||--o{ group_members : "참여"
     meeting_groups ||--o{ group_members : "멤버"
     meeting_groups ||--o| invite_codes : "초대"
@@ -46,6 +47,14 @@ erDiagram
         BIGINT id PK
         VARCHAR nickname
         VARCHAR profile_image_url
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+    social_accounts {
+        BIGINT id PK
+        BIGINT user_id FK
+        VARCHAR provider "GOOGLE | KAKAO"
+        VARCHAR provider_user_id "구글 sub, 카카오 id"
         TIMESTAMPTZ created_at
         TIMESTAMPTZ updated_at
     }
@@ -129,6 +138,16 @@ erDiagram
         TIMESTAMPTZ created_at "부과를 판정한 서버 시각"
     }
 ```
+
+### users, social_accounts
+
+- 소셜 로그인(구글, 카카오)으로 가입합니다. 처음 보는 소셜 계정이면 사용자와 소셜 계정을 같은 트랜잭션에서 만들고, 다시 로그인하면 `(provider, provider_user_id)` 로 같은 사용자를 찾습니다.
+- `(provider, provider_user_id)` 유니크(`uk_social_accounts_provider_user`). 같은 계정의 첫 로그인이 동시에 와도 사용자는 하나만 생깁니다. 진 쪽은 자기 가입(사용자 행 포함)을 롤백하고, 이긴 쪽이 만든 사용자로 로그인합니다(`newUser = false`).
+- `user_id` 인덱스. 계정 연동은 하지 않으므로 구글과 카카오로 각각 로그인하면 다른 사용자입니다.
+- `nickname`(최대 20자), `profile_image_url`(최대 255자)은 첫 로그인 때 제공자 값을 **초깃값**으로 저장합니다. 다시 로그인해도 덮어쓰지 않습니다(사용자가 바꾼 값 보존). 닉네임 변경은 `PATCH /me` 에서 다룹니다.
+  - 닉네임: 앞뒤 공백을 지우고 20자(코드 포인트 기준, 이모지가 반으로 갈리지 않음)로 자릅니다. 없거나 공백이면 `사용자`.
+  - 프로필 이미지: 없거나 255자를 넘으면 null (잘린 URL은 쓸 수 없으므로 자르지 않음).
+- 제공자 응답에서 쓰는 값: 구글(userinfo, scope `profile`) `sub`, `name`, `picture` / 카카오(`/v2/user/me`) `id`, `kakao_account.profile.nickname`, `kakao_account.profile.profile_image_url`. 식별자가 없으면 로그인 실패입니다. 이메일은 받지 않습니다(구글 scope에 `openid` 를 넣으면 OIDC 경로로 바뀌어 카카오와 처리가 갈라지므로 넣지 않음).
 
 ### meeting_groups
 
@@ -235,9 +254,26 @@ erDiagram
 
 ## API 명세
 
-- 인증: Phase 4 전까지 `X-User-Id` 헤더로 사용자를 식별합니다. 없거나 존재하지 않으면 `401 UNAUTHORIZED`.
+- 인증: Phase 4 전까지 `X-User-Id` 헤더로 사용자를 식별합니다. 없거나 존재하지 않으면 `401 UNAUTHORIZED`. (JWT 교체는 Phase 4 다음 이슈들에서)
 - 에러 응답은 항상 `{ "code": "...", "message": "..." }` 입니다.
 - 요청 값 검증에 실패하면 `400 VALIDATION_FAILED` 입니다.
+
+### 소셜 로그인
+
+REST API가 아니라 브라우저가 이동하는 흐름입니다. Spring Security `oauth2Login` 이 처리합니다.
+
+| 단계 | 경로 | 설명 |
+| --- | --- | --- |
+| 시작 | `GET /oauth2/authorization/{google\|kakao}` | 제공자 인가 페이지로 리다이렉트(`state` 포함) |
+| 콜백 | `GET /login/oauth2/code/{google\|kakao}` | 제공자가 돌려보내는 주소. 토큰 교환, 사용자 정보 조회, 가입/로그인 |
+| 성공 | → `{app.frontend-url}/oauth/callback?newUser={true\|false}` | `newUser=true` 면 첫 로그인. 프론트가 닉네임 설정 화면을 띄웁니다(소셜 닉네임을 미리 채움) |
+| 실패 | → `{app.frontend-url}/oauth/callback?error=login_failed` | 동의 거부, `state` 불일치, 식별자 없음, 가입 중 서버 오류 등. 원인은 서버 로그에만 남깁니다(서버 오류는 WARN과 스택) |
+
+- 제공자에서 받은 access/refresh token은 사용자 정보 조회에만 쓰고 서버에 저장하지 않습니다. 로그인 뒤 제공자 API를 부르지 않기 때문입니다.
+- `oauth2Login` 을 켜도 인증 진입점은 그 전과 같은 `403` 입니다. Spring 기본 로그인 페이지(`/login`)로 리다이렉트하지 않습니다.
+- 토큰(JWT)을 프론트에 넘기는 방법은 "JWT 발급/재발급" 이슈에서 성공 리다이렉트에 더합니다.
+- 인가 요청(`state`)은 Spring 기본 저장소인 HTTP 세션에 잠깐 보관합니다. 인스턴스를 여러 대 띄우면 sticky session이나 공유 저장소가 필요합니다(Phase 7).
+- 설정: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` 환경 변수. 제공자 콘솔의 리다이렉트 URI는 `{서버 주소}/login/oauth2/code/{google|kakao}` 입니다.
 
 ### 그룹
 
