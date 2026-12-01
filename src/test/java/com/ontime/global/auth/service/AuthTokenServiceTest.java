@@ -116,7 +116,7 @@ class AuthTokenServiceTest {
   }
 
   @Test
-  @DisplayName("빈 로그인 코드는 INVALID_LOGIN_CODE 로 거절한다")
+  @DisplayName("로그인 코드가 null 이면 INVALID_LOGIN_CODE 로 거절하고 토큰을 만들지 않는다")
   void exchange_nullCode_rejected() {
     // when, then
     assertRejected(() -> authTokenService.exchange(null), ErrorCode.INVALID_LOGIN_CODE);
