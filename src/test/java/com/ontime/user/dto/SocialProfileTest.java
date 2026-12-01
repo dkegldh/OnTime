@@ -1,0 +1,162 @@
+package com.ontime.user.dto;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.ontime.user.domain.SocialProvider;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class SocialProfileTest {
+
+  private static final String URL_PREFIX = "https://img.example.com/";
+
+  /** 길이가 정확히 {@code length} 인 URL. */
+  private static String urlOfLength(int length) {
+    return URL_PREFIX + "a".repeat(length - URL_PREFIX.length());
+  }
+
+  private static SocialProfile profile(String nickname, String imageUrl) {
+    return SocialProfile.of(SocialProvider.KAKAO, "123", nickname, imageUrl);
+  }
+
+  @Test
+  @DisplayName("닉네임이 정확히 20자면 그대로 쓴다")
+  void of_nicknameOfTwentyChars_keptAsIs() {
+    // given
+    String nickname = "가나다라마바사아자차카타파하가나다라마바";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마바");
+  }
+
+  @Test
+  @DisplayName("닉네임이 21자면 앞 20자로 자른다")
+  void of_nicknameOfTwentyOneChars_truncatedToTwenty() {
+    // when
+    SocialProfile profile = profile("가나다라마바사아자차카타파하가나다라마바사", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마바");
+  }
+
+  @Test
+  @DisplayName("이모지 닉네임은 코드 포인트 20개로 잘라 서로게이트 쌍이 반으로 갈리지 않는다")
+  void of_emojiNicknameOverLimit_truncatedByCodePoints() {
+    // given: 이모지 21개 (UTF-16 길이 42)
+    String nickname = "😀".repeat(21);
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then: 이모지 20개 = UTF-16 길이 40
+    assertThat(profile.nickname()).isEqualTo("😀".repeat(20));
+    assertThat(profile.nickname()).hasSize(40);
+  }
+
+  @Test
+  @DisplayName("닉네임 앞뒤 공백은 지운다")
+  void of_nicknameWithSurroundingSpaces_stripped() {
+    // when
+    SocialProfile profile = profile("  지각대장  ", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("자른 닉네임 끝이 공백이면 지운다")
+  void of_truncationEndsWithSpace_trailingSpaceStripped() {
+    // given: 20번째 글자가 공백
+    String nickname = "가나다라마바사아자차카타파하가나다라마 바";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마");
+  }
+
+  @Test
+  @DisplayName("닉네임이 없으면 기본 닉네임 '사용자'를 쓴다")
+  void of_nullNickname_usesDefault() {
+    // when
+    SocialProfile profile = profile(null, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("사용자");
+  }
+
+  @Test
+  @DisplayName("닉네임이 공백뿐이면 기본 닉네임 '사용자'를 쓴다")
+  void of_blankNickname_usesDefault() {
+    // when
+    SocialProfile profile = profile("   ", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("사용자");
+  }
+
+  @Test
+  @DisplayName("프로필 이미지 URL이 정확히 255자면 그대로 쓴다")
+  void of_imageUrlOf255Chars_kept() {
+    // given
+    String url = urlOfLength(255);
+
+    // when
+    SocialProfile profile = profile("닉", url);
+
+    // then
+    assertThat(profile.profileImageUrl()).isEqualTo(url).hasSize(255);
+  }
+
+  @Test
+  @DisplayName("프로필 이미지 URL이 256자면 자르지 않고 버린다")
+  void of_imageUrlOf256Chars_dropped() {
+    // when
+    SocialProfile profile = profile("닉", urlOfLength(256));
+
+    // then
+    assertThat(profile.profileImageUrl()).isNull();
+  }
+
+  @Test
+  @DisplayName("프로필 이미지 URL이 공백뿐이면 null")
+  void of_blankImageUrl_null() {
+    // when
+    SocialProfile profile = profile("닉", "  ");
+
+    // then
+    assertThat(profile.profileImageUrl()).isNull();
+  }
+
+  @Test
+  @DisplayName("제공자 사용자 식별자가 없으면 거절한다")
+  void of_nullProviderUserId_rejected() {
+    assertThatThrownBy(() -> SocialProfile.of(SocialProvider.GOOGLE, null, "닉", null))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  @DisplayName("제공자 사용자 식별자가 공백이면 거절한다")
+  void of_blankProviderUserId_rejected() {
+    assertThatThrownBy(() -> SocialProfile.of(SocialProvider.GOOGLE, " ", "닉", null))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  @DisplayName("제공자 사용자 식별자는 255자까지 받고 256자면 거절한다")
+  void of_providerUserIdLengthBoundary() {
+    // when
+    SocialProfile profile = SocialProfile.of(SocialProvider.GOOGLE, "1".repeat(255), "닉", null);
+
+    // then
+    assertThat(profile.providerUserId()).hasSize(255);
+    assertThatThrownBy(
+            () -> SocialProfile.of(SocialProvider.GOOGLE, "1".repeat(256), "닉", null))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+}
