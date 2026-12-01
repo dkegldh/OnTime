@@ -267,8 +267,10 @@ REST API가 아니라 브라우저가 이동하는 흐름입니다. Spring Secur
 | 시작 | `GET /oauth2/authorization/{google\|kakao}` | 제공자 인가 페이지로 리다이렉트(`state` 포함) |
 | 콜백 | `GET /login/oauth2/code/{google\|kakao}` | 제공자가 돌려보내는 주소. 토큰 교환, 사용자 정보 조회, 가입/로그인 |
 | 성공 | → `{app.frontend-url}/oauth/callback?newUser={true\|false}` | `newUser=true` 면 첫 로그인. 프론트가 닉네임 설정 화면을 띄웁니다(소셜 닉네임을 미리 채움) |
-| 실패 | → `{app.frontend-url}/oauth/callback?error=login_failed` | 동의 거부, `state` 불일치, 식별자 없음 등. 원인은 서버 로그(INFO)에만 남깁니다 |
+| 실패 | → `{app.frontend-url}/oauth/callback?error=login_failed` | 동의 거부, `state` 불일치, 식별자 없음, 가입 중 서버 오류 등. 원인은 서버 로그에만 남깁니다(서버 오류는 WARN과 스택) |
 
+- 제공자에서 받은 access/refresh token은 사용자 정보 조회에만 쓰고 서버에 저장하지 않습니다. 로그인 뒤 제공자 API를 부르지 않기 때문입니다.
+- `oauth2Login` 을 켜도 인증 진입점은 그 전과 같은 `403` 입니다. Spring 기본 로그인 페이지(`/login`)로 리다이렉트하지 않습니다.
 - 토큰(JWT)을 프론트에 넘기는 방법은 "JWT 발급/재발급" 이슈에서 성공 리다이렉트에 더합니다.
 - 인가 요청(`state`)은 Spring 기본 저장소인 HTTP 세션에 잠깐 보관합니다. 인스턴스를 여러 대 띄우면 sticky session이나 공유 저장소가 필요합니다(Phase 7).
 - 설정: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` 환경 변수. 제공자 콘솔의 리다이렉트 URI는 `{서버 주소}/login/oauth2/code/{google|kakao}` 입니다.
