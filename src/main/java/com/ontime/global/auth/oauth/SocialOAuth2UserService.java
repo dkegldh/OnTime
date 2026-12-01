@@ -8,6 +8,7 @@ import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserServ
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Component;
 
@@ -18,6 +19,9 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class SocialOAuth2UserService implements OAuth2UserService<OAuth2UserRequest, OAuth2User> {
+
+  /** 사용자 정보를 받은 뒤 서버 쪽(가입/조회) 처리에 실패함. */
+  public static final String SERVER_ERROR = "server_error";
 
   private final OAuth2UserService<OAuth2UserRequest, OAuth2User> userInfoClient;
   private final SocialLoginService socialLoginService;
@@ -41,7 +45,14 @@ public class SocialOAuth2UserService implements OAuth2UserService<OAuth2UserRequ
         OAuth2ProfileExtractor.extract(
             userRequest.getClientRegistration().getRegistrationId(),
             providerUser.getAttributes());
-    SocialLoginResult result = socialLoginService.login(profile);
+    SocialLoginResult result;
+    try {
+      result = socialLoginService.login(profile);
+    } catch (RuntimeException e) {
+      // 인증 필터는 AuthenticationException 만 실패 핸들러로 보낸다. DB 오류 등을 그대로 던지면 사용자가 백엔드 콜백
+      // 주소의 오류 화면에 남으므로, 감싸서 프론트 실패 콜백으로 보낸다. (원인은 실패 핸들러가 WARN 으로 남김)
+      throw new OAuth2AuthenticationException(new OAuth2Error(SERVER_ERROR), e);
+    }
     return new SocialLoginUser(result.userId(), result.newUser());
   }
 }

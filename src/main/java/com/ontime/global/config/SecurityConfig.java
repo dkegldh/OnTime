@@ -1,5 +1,6 @@
 package com.ontime.global.config;
 
+import com.ontime.global.auth.oauth.NonPersistingAuthorizedClientRepository;
 import com.ontime.global.auth.oauth.OAuth2LoginFailureHandler;
 import com.ontime.global.auth.oauth.OAuth2LoginSuccessHandler;
 import com.ontime.global.auth.oauth.SocialOAuth2UserService;
@@ -10,6 +11,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint;
 
 @Configuration
 @EnableWebSecurity
@@ -35,8 +37,12 @@ public class SecurityConfig {
             .requestMatchers("/api/**")
             .permitAll()
             .anyRequest().authenticated())
+        // oauth2Login 을 켜면 기본 진입점이 Spring 기본 로그인 페이지(/login) 리다이렉트로 바뀐다. REST API 서버라 그 전과
+        // 같은 403 을 유지한다. (없는 경로 등 /error 디스패치도 여기로 온다)
+        .exceptionHandling(e -> e.authenticationEntryPoint(new Http403ForbiddenEntryPoint()))
         // 시작: /oauth2/authorization/{google|kakao}, 콜백: /login/oauth2/code/{registrationId}
         .oauth2Login(oauth2 -> oauth2
+            .authorizedClientRepository(new NonPersistingAuthorizedClientRepository())
             .userInfoEndpoint(userInfo -> userInfo.userService(socialOAuth2UserService))
             .successHandler(oauth2LoginSuccessHandler)
             .failureHandler(oauth2LoginFailureHandler));

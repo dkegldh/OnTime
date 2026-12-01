@@ -27,7 +27,12 @@ public class OAuth2LoginFailureHandler implements AuthenticationFailureHandler {
         exception instanceof OAuth2AuthenticationException oauth2
             ? oauth2.getError().getErrorCode()
             : exception.getClass().getSimpleName();
-    log.info("소셜 로그인 실패: {}", errorCode);
+    if (SocialOAuth2UserService.SERVER_ERROR.equals(errorCode)) {
+      // 사용자 탓이 아닌 서버 쪽 실패(DB 오류 등)는 원인을 찾을 수 있게 스택과 함께 남긴다.
+      log.warn("소셜 로그인 서버 처리 실패", exception);
+    } else {
+      log.info("소셜 로그인 실패: {}", errorCode);
+    }
     response.sendRedirect(redirects.failure());
   }
 }
