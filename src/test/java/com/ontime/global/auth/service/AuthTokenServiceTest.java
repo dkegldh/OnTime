@@ -1,0 +1,303 @@
+package com.ontime.global.auth.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.ontime.TestcontainersConfiguration;
+import com.ontime.global.auth.dto.IssuedTokens;
+import com.ontime.global.auth.jwt.JwtProvider;
+import com.ontime.global.error.BusinessException;
+import com.ontime.global.error.ErrorCode;
+import com.ontime.support.MutableClockConfig;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+/**
+ * 로그인 코드 교환, 재발급(rotation), 로그아웃을 실제 Redis 로 본다. 동시 요청은 스레드마다 별도 Redis 명령이어야 경합이 재현되므로
+ * 트랜잭션 없이 돌리고, 테스트마다 Redis 를 비운다.
+ */
+@SpringBootTest
+@Import({TestcontainersConfiguration.class, MutableClockConfig.class})
+class AuthTokenServiceTest {
+
+  private static final int THREADS = 10;
+  private static final String LOGIN_CODES = "auth:login-code:*";
+  private static final String REFRESH_TOKENS = "auth:refresh-token:*";
+
+  @Autowired private AuthTokenService authTokenService;
+  @Autowired private JwtProvider jwtProvider;
+  @Autowired private StringRedisTemplate redis;
+
+  @BeforeEach
+  void setUp() {
+    redis.getConnectionFactory().getConnection().serverCommands().flushAll();
+  }
+
+  private void assertRejected(Runnable call, ErrorCode expected) {
+    assertThatThrownBy(call::run)
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(expected);
+  }
+
+  private long ttlSecondsOfOnlyKey(String pattern) {
+    String key = redis.keys(pattern).iterator().next();
+    return redis.getExpire(key, TimeUnit.SECONDS);
+  }
+
+  @Test
+  @DisplayName("로그인 코드는 60초 동안만 보관한다")
+  void issueLoginCode_ttlSixtySeconds() {
+    // when
+    authTokenService.issueLoginCode(1L);
+
+    // then: 명령 사이 지연을 감안해 55~60초
+    assertThat(ttlSecondsOfOnlyKey(LOGIN_CODES)).isBetween(55L, 60L);
+  }
+
+  @Test
+  @DisplayName("로그인 코드를 교환하면 그 사용자의 액세스 토큰과 14일 리프레시 토큰을 받고, 코드는 지워진다")
+  void exchange_validCode_issuesTokensForUserAndDeletesCode() {
+    // given
+    String code = authTokenService.issueLoginCode(42L);
+
+    // when
+    IssuedTokens tokens = authTokenService.exchange(code);
+
+    // then
+    assertThat(jwtProvider.verify(tokens.accessToken().token())).isEqualTo(42L);
+    assertThat(redis.keys(LOGIN_CODES)).isEmpty();
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+    assertThat(ttlSecondsOfOnlyKey(REFRESH_TOKENS))
+        .isBetween(14L * 24 * 3600 - 5, 14L * 24 * 3600);
+  }
+
+  @Test
+  @DisplayName("같은 로그인 코드는 두 번 교환할 수 없다")
+  void exchange_sameCodeTwice_secondRejected() {
+    // given
+    String code = authTokenService.issueLoginCode(42L);
+    authTokenService.exchange(code);
+
+    // when, then
+    assertRejected(() -> authTokenService.exchange(code), ErrorCode.INVALID_LOGIN_CODE);
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("발급하지 않은 로그인 코드는 INVALID_LOGIN_CODE 로 거절하고 토큰을 만들지 않는다")
+  void exchange_unknownCode_rejected() {
+    // when, then
+    assertRejected(() -> authTokenService.exchange("unknown"), ErrorCode.INVALID_LOGIN_CODE);
+    assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("빈 로그인 코드는 INVALID_LOGIN_CODE 로 거절한다")
+  void exchange_nullCode_rejected() {
+    assertRejected(() -> authTokenService.exchange(null), ErrorCode.INVALID_LOGIN_CODE);
+  }
+
+  @Test
+  @DisplayName("리프레시 토큰을 로그인 코드로 쓸 수 없다")
+  void exchange_refreshTokenAsCode_rejected() {
+    // given
+    String refreshToken =
+        authTokenService.exchange(authTokenService.issueLoginCode(1L)).refreshToken();
+
+    // when, then
+    assertRejected(() -> authTokenService.exchange(refreshToken), ErrorCode.INVALID_LOGIN_CODE);
+  }
+
+  @Test
+  @DisplayName("재발급하면 같은 사용자의 새 토큰을 받고, 쓴 리프레시 토큰은 폐기되어 새 토큰만 남는다")
+  void reissue_validToken_rotates() {
+    // given
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+
+    // when
+    IssuedTokens reissued = authTokenService.reissue(oldRefresh);
+
+    // then
+    assertThat(jwtProvider.verify(reissued.accessToken().token())).isEqualTo(42L);
+    assertThat(reissued.refreshToken()).isNotEqualTo(oldRefresh);
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+    assertRejected(() -> authTokenService.reissue(oldRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
+  }
+
+  @Test
+  @DisplayName("재발급으로 받은 새 리프레시 토큰으로 다시 재발급할 수 있다")
+  void reissue_withRotatedToken_succeeds() {
+    // given
+    String first = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    String second = authTokenService.reissue(first).refreshToken();
+
+    // when
+    IssuedTokens third = authTokenService.reissue(second);
+
+    // then
+    assertThat(jwtProvider.verify(third.accessToken().token())).isEqualTo(42L);
+  }
+
+  @Test
+  @DisplayName("리프레시 토큰이 없거나 모르는 값이면 INVALID_REFRESH_TOKEN")
+  void reissue_missingOrUnknown_rejected() {
+    assertRejected(() -> authTokenService.reissue(null), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertRejected(() -> authTokenService.reissue("unknown"), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("로그인 코드는 리프레시 토큰으로 쓸 수 없고, 거절해도 코드는 지워지지 않는다")
+  void reissue_loginCodeAsRefreshToken_rejected() {
+    // given
+    String code = authTokenService.issueLoginCode(1L);
+
+    // when, then
+    assertRejected(() -> authTokenService.reissue(code), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertThat(redis.keys(LOGIN_CODES)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("로그아웃하면 그 리프레시 토큰으로 재발급할 수 없다")
+  void logout_thenReissue_rejected() {
+    // given
+    String refresh = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+
+    // when
+    authTokenService.logout(refresh);
+
+    // then
+    assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
+    assertRejected(() -> authTokenService.reissue(refresh), ErrorCode.INVALID_REFRESH_TOKEN);
+  }
+
+  @Test
+  @DisplayName("로그아웃은 멱등이다: 이미 폐기했거나 토큰이 없어도 예외 없이 끝난다")
+  void logout_twiceOrWithoutToken_noError() {
+    // given
+    String refresh = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    authTokenService.logout(refresh);
+
+    // when
+    authTokenService.logout(refresh);
+    authTokenService.logout(null);
+    authTokenService.logout("");
+
+    // then
+    assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("한 기기에서 로그아웃해도 같은 사용자의 다른 기기 리프레시 토큰은 그대로 쓸 수 있다")
+  void logout_oneDevice_otherDeviceUnaffected() {
+    // given: 같은 사용자가 두 번 로그인(기기 두 대)
+    String phone = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    String laptop = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+
+    // when
+    authTokenService.logout(phone);
+
+    // then
+    assertThat(jwtProvider.verify(authTokenService.reissue(laptop).accessToken().token()))
+        .isEqualTo(42L);
+  }
+
+  @Test
+  @DisplayName("같은 리프레시 토큰으로 동시에 10번 재발급하면 1번만 성공하고 나머지는 INVALID_REFRESH_TOKEN, 남는 토큰은 1개다")
+  void reissue_sameTokenConcurrently_onlyOneSucceeds() throws Exception {
+    // given
+    String refresh = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+
+    // when
+    List<Object> results = runConcurrently(() -> authTokenService.reissue(refresh));
+
+    // then
+    assertThat(countByKind(results))
+        .containsOnlyKeys("OK", ErrorCode.INVALID_REFRESH_TOKEN)
+        .containsEntry("OK", 1)
+        .containsEntry(ErrorCode.INVALID_REFRESH_TOKEN, THREADS - 1);
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("같은 로그인 코드로 동시에 10번 교환하면 1번만 성공한다")
+  void exchange_sameCodeConcurrently_onlyOneSucceeds() throws Exception {
+    // given
+    String code = authTokenService.issueLoginCode(42L);
+
+    // when
+    List<Object> results = runConcurrently(() -> authTokenService.exchange(code));
+
+    // then
+    assertThat(countByKind(results))
+        .containsOnlyKeys("OK", ErrorCode.INVALID_LOGIN_CODE)
+        .containsEntry("OK", 1)
+        .containsEntry(ErrorCode.INVALID_LOGIN_CODE, THREADS - 1);
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+  }
+
+  /** 같은 작업을 THREADS 개 스레드에서 동시에 시작하고, 결과(성공 값 또는 예외)를 모은다. */
+  private List<Object> runConcurrently(Callable<?> task) throws Exception {
+    ExecutorService executor = Executors.newFixedThreadPool(THREADS);
+    CountDownLatch ready = new CountDownLatch(THREADS);
+    CountDownLatch start = new CountDownLatch(1);
+    List<Object> results = new CopyOnWriteArrayList<>();
+    List<Future<?>> futures = new ArrayList<>();
+    for (int i = 0; i < THREADS; i++) {
+      futures.add(
+          executor.submit(
+              () -> {
+                ready.countDown();
+                start.await();
+                try {
+                  results.add(task.call());
+                } catch (Exception e) {
+                  results.add(e);
+                }
+                return null;
+              }));
+    }
+    ready.await();
+    start.countDown();
+    for (Future<?> future : futures) {
+      future.get(30, TimeUnit.SECONDS);
+    }
+    executor.shutdown();
+    return results;
+  }
+
+  /** 결과를 종류별로 센다. 성공은 "OK", BusinessException 은 ErrorCode, 그 밖의 예외는 클래스. */
+  private static Map<Object, Integer> countByKind(List<Object> results) {
+    Map<Object, Integer> counts = new ConcurrentHashMap<>();
+    for (Object result : results) {
+      Object kind;
+      if (result instanceof BusinessException e) {
+        kind = e.getErrorCode();
+      } else if (result instanceof Exception e) {
+        kind = e.getClass();
+      } else {
+        kind = "OK";
+      }
+      counts.merge(kind, 1, Integer::sum);
+    }
+    return counts;
+  }
+}
