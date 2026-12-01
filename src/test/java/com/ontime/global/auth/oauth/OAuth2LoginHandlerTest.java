@@ -65,6 +65,23 @@ class OAuth2LoginHandlerTest {
   }
 
   @Test
+  @DisplayName("로그인 코드 발급이 실패하면(Redis 장애 등) 500 대신 프론트 실패 콜백(error=login_failed)으로 보낸다")
+  void onSuccess_loginCodeIssueFails_redirectsToFailure() throws Exception {
+    // given
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    given(authTokenService.issueLoginCode(1L))
+        .willThrow(new IllegalStateException("Redis connection refused"));
+
+    // when
+    successHandler.onAuthenticationSuccess(
+        new MockHttpServletRequest(), response, authenticationOf(new SocialLoginUser(1L, true)));
+
+    // then
+    assertThat(response.getRedirectedUrl())
+        .isEqualTo("https://app.ontime.test/oauth/callback?error=login_failed");
+  }
+
+  @Test
   @DisplayName("principal 이 SocialLoginUser 가 아니면 리다이렉트하지 않고 설정 오류로 실패한다")
   void onSuccess_unexpectedPrincipal_failsWithoutRedirect() {
     // given
