@@ -22,6 +22,7 @@ public class SocialLoginService {
 
   private final SocialAccountRepository socialAccountRepository;
   private final UserRepository userRepository;
+  private final TransactionTemplate readTransaction;
   private final TransactionTemplate writeTransaction;
 
   public SocialLoginService(
@@ -30,6 +31,8 @@ public class SocialLoginService {
       PlatformTransactionManager transactionManager) {
     this.socialAccountRepository = socialAccountRepository;
     this.userRepository = userRepository;
+    this.readTransaction = new TransactionTemplate(transactionManager);
+    this.readTransaction.setReadOnly(true);
     this.writeTransaction = new TransactionTemplate(transactionManager);
   }
 
@@ -41,6 +44,10 @@ public class SocialLoginService {
    * provider_user_id) 유니크 제약이고, 진 쪽은 자기 트랜잭션(사용자 행 포함)을 롤백한 뒤 이긴 쪽이 만든 사용자를 다시 조회해
    * 돌려준다. PostgreSQL 은 제약 위반 뒤 같은 트랜잭션에서 더 조회할 수 없으므로, 가입과 재조회를 별도 트랜잭션으로 나눈다. 그래서 이
    * 메서드 자체는 트랜잭션 밖에서 돈다.
+   *
+   * <p>조회도 반드시 {@code readTransaction} 안에서 한다. 트랜잭션 없는 이 범위에서 repository 를 바로 부르면(선언한 쿼리
+   * 메서드는 기본으로 트랜잭션이 없음) 범위에 묶인 EntityManager 가 커넥션을 메서드가 끝날 때까지 쥔다. 그 상태로 가입
+   * 트랜잭션이 커넥션을 하나 더 얻으려 하면, 동시 로그인이 풀 크기만큼 몰릴 때 모두 서로를 기다리며 멈춘다.
    */
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public SocialLoginResult login(SocialProfile profile) {
@@ -64,8 +71,10 @@ public class SocialLoginService {
   }
 
   private Optional<Long> findUserId(SocialProfile profile) {
-    return socialAccountRepository.findUserIdByProviderAndProviderUserId(
-        profile.provider(), profile.providerUserId());
+    return readTransaction.execute(
+        status ->
+            socialAccountRepository.findUserIdByProviderAndProviderUserId(
+                profile.provider(), profile.providerUserId()));
   }
 
   private Long register(SocialProfile profile) {
