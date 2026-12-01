@@ -24,3 +24,11 @@ ontime:
   scheduler:
     # 지각/결석 처리 스케줄러(매분). 통합 테스트에서는 test 리소스의 config/application.yaml 이 끈다.
     enabled: true
+
+jwt:
+  # HS256 서명 키. UTF-8 32바이트(256비트) 이상이어야 하고, 없거나 짧으면 애플리케이션이 뜨지 않는다.
+  secret: ${JWT_SECRET_KEY}
+  access-token-validity: 30m
+  refresh-token-validity: 14d
+  # 리프레시 토큰 쿠키의 Secure 속성. https 가 아닌 로컬만 false 로 덮어쓴다.
+  refresh-cookie-secure: true
