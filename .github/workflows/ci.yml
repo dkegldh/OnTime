@@ -21,13 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # 테스트 컨텍스트 로딩용 더미 값입니다. 실제 비밀값이 아닙니다.
+    # 테스트 컨텍스트 로딩용 더미 값입니다. 실제 비밀값이 아닙니다. (JWT 서명 키는 테스트가 실행 때 랜덤으로 만듭니다)
     env:
       GOOGLE_CLIENT_ID: ci-dummy
       GOOGLE_CLIENT_SECRET: ci-dummy
       KAKAO_CLIENT_ID: ci-dummy
       KAKAO_CLIENT_SECRET: ci-dummy
-      JWT_SECRET: ci-dummy-jwt-secret-0123456789abcdef0123456789abcdef
 
     steps:
       - uses: actions/checkout@v4
