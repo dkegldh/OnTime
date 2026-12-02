@@ -1,0 +1,133 @@
+package com.ontime.user.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.ontime.global.error.BusinessException;
+import com.ontime.global.error.ErrorCode;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class UserTest {
+
+  private static final String ORIGINAL = "원래닉네임";
+
+  /** 한글 20자. */
+  private static final String HANGUL_20 = "가나다라마바사아자차카타파하가나다라마바";
+
+  /** 이모지(서로게이트 쌍) 20개: 코드 포인트 20, UTF-16 길이 40. */
+  private static final String EMOJI_20 = "😀".repeat(20);
+
+  private static User user() {
+    return User.create(ORIGINAL);
+  }
+
+  private static void assertRejectedAndUnchanged(User user, String nickname) {
+    assertThatThrownBy(() -> user.changeNickname(nickname))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    assertThat(user.getNickname()).isEqualTo(ORIGINAL);
+  }
+
+  @Test
+  @DisplayName("닉네임을 바꾸면 새 닉네임이 된다")
+  void changeNickname_valid_changes() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("지각대장");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("앞뒤 공백은 지우고 가운데 공백은 남긴다")
+  void changeNickname_surroundingSpaces_stripped() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("  지각 대장\t");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("지각 대장");
+  }
+
+  @Test
+  @DisplayName("20자는 허용한다 (경계)")
+  void changeNickname_twentyChars_allowed() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname(HANGUL_20);
+
+    // then
+    assertThat(user.getNickname()).isEqualTo(HANGUL_20);
+  }
+
+  @Test
+  @DisplayName("21자는 자르지 않고 거절하며 닉네임은 그대로다")
+  void changeNickname_twentyOneChars_rejectedNotTruncated() {
+    assertRejectedAndUnchanged(user(), HANGUL_20 + "사");
+  }
+
+  @Test
+  @DisplayName("이모지 20개는 20자로 세어 허용한다 (UTF-16 길이 40)")
+  void changeNickname_twentyEmojis_allowed() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname(EMOJI_20);
+
+    // then
+    assertThat(user.getNickname()).isEqualTo(EMOJI_20);
+  }
+
+  @Test
+  @DisplayName("이모지 21개는 거절한다")
+  void changeNickname_twentyOneEmojis_rejected() {
+    assertRejectedAndUnchanged(user(), EMOJI_20 + "😀");
+  }
+
+  @Test
+  @DisplayName("앞뒤 공백을 빼고 20자면 공백 포함 길이가 넘어도 허용한다")
+  void changeNickname_twentyCharsWithSurroundingSpaces_allowed() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("  " + HANGUL_20 + "  ");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo(HANGUL_20);
+  }
+
+  @Test
+  @DisplayName("1자는 허용한다 (경계)")
+  void changeNickname_oneChar_allowed() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("가");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("가");
+  }
+
+  @ParameterizedTest(name = "[{index}] \"{0}\"")
+  @NullSource
+  @ValueSource(strings = {"", "   ", "\t\n", "　"})
+  @DisplayName("null, 빈 값, 공백뿐(전각 공백 포함)이면 거절하며 닉네임은 그대로다")
+  void changeNickname_blank_rejected(String nickname) {
+    assertRejectedAndUnchanged(user(), nickname);
+  }
+}
