@@ -426,4 +426,37 @@ class SocialProfileTest {
     // then
     assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
   }
+
+  @Test
+  @DisplayName("자른 앞 20자가 모두 태그 문자(지우지 않는 보이지 않는 문자)면 기본 닉네임 '사용자'를 쓴다 (자른 뒤에 판정)")
+  void of_truncatedToTagCharactersOnly_usesDefault() {
+    // given: 태그 문자 20개 + 보이는 글자 (자르기 전에는 보이는 글자가 있음)
+    String nickname = "󠁧".repeat(20) + "가";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
+  }
+
+  @Test
+  @DisplayName("앞뒤의 보충 평면 서식 문자(U+1D173)도 서로게이트 쌍째로 지운다 (반쪽 서로게이트가 남지 않음)")
+  void of_nicknameWithSurroundingSupplementaryFormat_stripped() {
+    // when
+    SocialProfile profile = profile("𝅳지각대장𝅳", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("맨 앞의 아랍 숫자 기호(U+0600)는 보이는 서식 문자라 지우지 않는다")
+  void of_nicknameWithLeadingPrependedMark_kept() {
+    // when
+    SocialProfile profile = profile("\u0600123", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("\u0600123");
+  }
 }

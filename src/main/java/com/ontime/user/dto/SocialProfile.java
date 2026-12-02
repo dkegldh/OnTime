@@ -43,6 +43,7 @@ public record SocialProfile(
     // NUL 은 PostgreSQL 에 저장할 수 없어 가입 트랜잭션이 실패한다. 제공자 닉네임은 그대로라 다시 시도해도 계속 실패하므로 지운다.
     String cleaned = NicknameCharacters.stripInvisible(NicknameCharacters.removeUnstorable(raw));
     String nickname = truncateToMaxLength(cleaned);
+    // 자른 뒤에 본다. 앞의 보이지 않는 문자는 이미 지웠지만, 지우지 않는 태그 문자가 앞 20자를 모두 차지할 수 있다.
     return NicknameCharacters.isBlankOrInvisible(nickname) ? DEFAULT_NICKNAME : nickname;
   }
 

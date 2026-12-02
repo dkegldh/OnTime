@@ -45,6 +45,9 @@ public final class NicknameCharacters {
    *
    * <p>태그 문자(U+E0000~U+E007F)는 지우지 않는다. 잉글랜드·스코틀랜드 깃발 같은 이모지는 검은 깃발 뒤에 태그 문자가 붙은
    * 것이라, 끝의 태그 문자를 지우면 다른 이모지(검은 깃발)로 바뀐다.
+   *
+   * <p>숫자 앞에 붙는 기호(아랍 숫자 기호 U+0600 등, 유니코드 Prepended_Concatenation_Mark)도 지우지 않는다. 서식 문자(Cf)로
+   * 분류되지만 화면에 보이고, 원래 문자열 맨 앞에 오므로 지우면 보이는 글자가 사라진다.
    */
   public static String stripInvisible(String text) {
     int start = 0;
@@ -67,11 +70,23 @@ public final class NicknameCharacters {
   }
 
   private static boolean isStrippable(int codePoint) {
-    return isInvisible(codePoint) && !isTag(codePoint);
+    return isInvisible(codePoint) && !isTag(codePoint) && !isPrependedMark(codePoint);
   }
 
   private static boolean isTag(int codePoint) {
     return codePoint >= 0xE0000 && codePoint <= 0xE007F;
+  }
+
+  /** 숫자 앞에 붙는 보이는 서식 문자 (유니코드 Prepended_Concatenation_Mark). */
+  private static boolean isPrependedMark(int codePoint) {
+    return (codePoint >= 0x0600 && codePoint <= 0x0605)
+        || codePoint == 0x06DD
+        || codePoint == 0x070F
+        || codePoint == 0x0890
+        || codePoint == 0x0891
+        || codePoint == 0x08E2
+        || codePoint == 0x110BD
+        || codePoint == 0x110CD;
   }
 
   private static boolean isUnstorable(int codePoint) {

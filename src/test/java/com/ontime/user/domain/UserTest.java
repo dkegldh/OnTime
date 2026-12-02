@@ -237,4 +237,50 @@ class UserTest {
     // then
     assertThat(user.getNickname()).isEqualTo("축구" + ENGLAND_FLAG);
   }
+
+  @Test
+  @DisplayName("태그 문자로만 되어 있으면 (지우지 않고 남지만) 보이지 않는 문자뿐이라 거절하며 닉네임은 그대로다")
+  void changeNickname_tagCharactersOnly_rejected() {
+    // U+E0067 U+E0062
+    assertRejectedAndUnchanged(user(), "\uDB40\uDC67\uDB40\uDC62");
+  }
+
+  @Test
+  @DisplayName("앞뒤의 보충 평면 서식 문자(U+1D173)도 서로게이트 쌍째로 지운다 (반쪽 서로게이트가 남지 않음)")
+  void changeNickname_surroundingSupplementaryFormat_stripped() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("𝅳지각대장𝅳");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("맨 앞의 아랍 숫자 기호(U+0600)는 보이는 서식 문자라 지우지 않는다")
+  void changeNickname_leadingPrependedMark_kept() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("\u0600123");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("\u0600123");
+  }
+
+  @Test
+  @DisplayName("맨 앞의 태그 문자도 지우지 않는다 (태그 문자는 앞뒤 모두 지우지 않음)")
+  void changeNickname_leadingTagCharacter_kept() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("󠁧가");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("󠁧가");
+  }
 }
