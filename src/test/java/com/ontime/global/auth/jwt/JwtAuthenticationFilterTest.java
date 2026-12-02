@@ -104,6 +104,16 @@ class JwtAuthenticationFilterTest {
   }
 
   @Test
+  @DisplayName("토큰 앞뒤 공백은 무시하고 인증한다")
+  void doFilter_tokenWithSurroundingSpaces_authenticates() throws Exception {
+    // when
+    filter(ISSUED, "Bearer  " + issuedToken() + " ");
+
+    // then
+    assertThat(currentAuthentication().getPrincipal()).isEqualTo(USER_ID);
+  }
+
+  @Test
   @DisplayName("만료 1초 전에는 인증한다")
   void doFilter_oneSecondBeforeExpiry_authenticates() throws Exception {
     // when
@@ -143,6 +153,7 @@ class JwtAuthenticationFilterTest {
 
     // then
     assertThat(currentAuthentication()).isNull();
+    assertThat(chain.getRequest()).isNotNull();
   }
 
   @Test
@@ -177,6 +188,7 @@ class JwtAuthenticationFilterTest {
 
     // then
     assertThat(currentAuthentication()).isNull();
+    assertThat(chain.getRequest()).isNotNull();
   }
 
   @Test
@@ -187,5 +199,6 @@ class JwtAuthenticationFilterTest {
 
     // then
     assertThat(currentAuthentication()).isNull();
+    assertThat(chain.getRequest()).isNotNull();
   }
 }

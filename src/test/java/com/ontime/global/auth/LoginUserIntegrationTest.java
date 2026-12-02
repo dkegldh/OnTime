@@ -206,26 +206,38 @@ class LoginUserIntegrationTest {
   @Test
   @DisplayName("헬스 체크는 토큰 없이 부를 수 있다")
   void health_noToken_ok() throws Exception {
-    mockMvc.perform(get("/api/v1/health")).andExpect(status().isOk());
+    // when
+    ResultActions result = mockMvc.perform(get("/api/v1/health"));
+
+    // then
+    result.andExpect(status().isOk());
   }
 
   @Test
   @DisplayName("열린 인증 API 는 만료·위조 토큰이 같이 와도 막히지 않는다 (로그아웃 204)")
   void authApi_withInvalidToken_notBlocked() throws Exception {
-    mockMvc
-        .perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))
-        .andExpect(status().isNoContent());
+    // when
+    ResultActions result =
+        mockMvc.perform(
+            post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"));
+
+    // then
+    result.andExpect(status().isNoContent());
   }
 
   @Test
   @DisplayName("보호된 API 의 CORS preflight 는 토큰 없이 통과하고 Authorization 헤더를 허용한다")
   void preflight_protectedApi_allowedWithoutToken() throws Exception {
-    mockMvc
-        .perform(
+    // when
+    ResultActions result =
+        mockMvc.perform(
             options("/api/v1/meeting-groups")
                 .header(HttpHeaders.ORIGIN, FRONTEND)
                 .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
-                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization"))
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization"));
+
+    // then
+    result
         .andExpect(status().isOk())
         .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, FRONTEND))
         .andExpect(
@@ -238,12 +250,29 @@ class LoginUserIntegrationTest {
   @Test
   @DisplayName("제거한 개발용 사용자 API 는 토큰이 있어도 404 이다")
   void devUserApi_removed_notFound() throws Exception {
-    mockMvc
-        .perform(
+    // when
+    ResultActions result =
+        mockMvc.perform(
             post("/api/v1/dev/users")
                 .header(HttpHeaders.AUTHORIZATION, bearer(1L))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"nickname\":\"지각대장\"}"))
-        .andExpect(status().isNotFound());
+                .content("{\"nickname\":\"지각대장\"}"));
+
+    // then
+    result.andExpect(status().isNotFound());
+  }
+
+  @Test
+  @DisplayName("API 문서는 토큰 없이 볼 수 있고, 인증 방식은 HTTP Bearer(JWT) 다")
+  void apiDocs_noToken_okWithBearerScheme() throws Exception {
+    // when
+    ResultActions result = mockMvc.perform(get("/v3/api-docs"));
+
+    // then
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
+        .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
+        .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.bearerFormat").value("JWT"));
   }
 }

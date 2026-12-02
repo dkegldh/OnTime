@@ -127,6 +127,9 @@ class LoginUserArgumentResolverTest {
   @Test
   @DisplayName("인증이 없으면 UNAUTHORIZED로 거절한다")
   void resolveArgument_noAuthentication_throwsUnauthorized() {
+    // given: SecurityContext 에 인증이 없음
+
+    // when & then
     assertUnauthorized();
   }
 

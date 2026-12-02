@@ -14,6 +14,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
@@ -58,7 +59,11 @@ class SecurityEntryPointTest {
     // then
     assertThat(response.getStatusCode().value()).isEqualTo(401);
     assertThat(response.getHeaders().getLocation()).isNull();
-    assertThat(response.getBody()).contains("\"code\":\"UNAUTHORIZED\"");
+    assertThat(response.getHeaders().getContentType())
+        .satisfies(type -> assertThat(type.isCompatibleWith(MediaType.APPLICATION_JSON)).isTrue());
+    assertThat(response.getBody())
+        .contains("\"code\":\"UNAUTHORIZED\"")
+        .contains("\"message\":\"로그인이 필요해요.\"");
   }
 
   @Test
