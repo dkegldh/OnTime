@@ -41,14 +41,22 @@ public record SocialProfile(
       return DEFAULT_NICKNAME;
     }
     // NUL 은 PostgreSQL 에 저장할 수 없어 가입 트랜잭션이 실패한다. 제공자 닉네임은 그대로라 다시 시도해도 계속 실패하므로 지운다.
-    String stripped = NicknameCharacters.removeUnstorable(raw).strip();
-    // PostgreSQL VARCHAR(n) 은 문자(코드 포인트) 수로 센다. String.length 로 자르면 이모지(서로게이트 쌍)가 반으로 갈린다.
-    if (stripped.codePointCount(0, stripped.length()) > User.NICKNAME_MAX_LENGTH) {
-      int end = stripped.offsetByCodePoints(0, User.NICKNAME_MAX_LENGTH);
-      stripped = stripped.substring(0, end).strip();
+    String cleaned = NicknameCharacters.removeUnstorable(raw).strip();
+    String nickname = truncateToMaxLength(cleaned);
+    // 자른 뒤에 보므로, 앞 20자가 모두 보이지 않는 문자인 경우도 걸러진다.
+    return NicknameCharacters.isBlankOrInvisible(nickname) ? DEFAULT_NICKNAME : nickname;
+  }
+
+  /**
+   * {@link User#NICKNAME_MAX_LENGTH} 자(코드 포인트)로 자르고, 잘린 끝의 공백을 지운다. PostgreSQL {@code VARCHAR(n)} 은 코드
+   * 포인트 수로 센다. {@code String.length} 로 자르면 이모지(서로게이트 쌍)가 반으로 갈린다.
+   */
+  private static String truncateToMaxLength(String text) {
+    if (text.codePointCount(0, text.length()) <= User.NICKNAME_MAX_LENGTH) {
+      return text;
     }
-    // 자른 뒤에 보면, 앞 20자가 모두 보이지 않는 문자인 경우도 걸러진다.
-    return NicknameCharacters.isBlankOrInvisible(stripped) ? DEFAULT_NICKNAME : stripped;
+    int end = text.offsetByCodePoints(0, User.NICKNAME_MAX_LENGTH);
+    return text.substring(0, end).strip();
   }
 
   private static String normalizeImageUrl(String raw) {
