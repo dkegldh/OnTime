@@ -11,7 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.ontime.TestcontainersConfiguration;
 import com.ontime.fine.domain.FineLedger;
 import com.ontime.fine.repository.FineLedgerRepository;
-import com.ontime.global.auth.LoginUserArgumentResolver;
+import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.group.domain.ArrivalRule;
 import com.ontime.group.domain.FineRule;
 import com.ontime.group.domain.GroupMember;
@@ -44,6 +44,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -59,7 +60,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 class FineControllerTest {
 
   private static final String GROUPS = "/api/v1/meeting-groups";
-  private static final String USER_HEADER = LoginUserArgumentResolver.USER_ID_HEADER;
 
   // 약속 2026-12-04 19:00 KST = 10:00Z, 유예 5분, 결석 판정 60분, 지각비 3,000원 (결석 6,000원)
   private static final LocalDate MEETING_DATE = LocalDate.of(2026, 12, 4);
@@ -70,6 +70,7 @@ class FineControllerTest {
   private static final double LNG = 127.0276;
 
   @Autowired private MockMvc mockMvc;
+  @Autowired private JwtProvider jwtProvider;
   @Autowired private MutableClock clock;
   @Autowired private UserRepository userRepository;
   @Autowired private MeetingGroupRepository meetingGroupRepository;
@@ -161,16 +162,21 @@ class FineControllerTest {
                     .orElseThrow()));
   }
 
+  /** 지금 서버 시각으로 발급한 액세스 토큰의 Authorization 헤더 값. */
+  private String bearer(Long userId) {
+    return "Bearer " + jwtProvider.issue(userId).token();
+  }
+
   private ResultActions summary(User requester, Long groupId) throws Exception {
     return mockMvc.perform(
         get(GROUPS + "/" + groupId + "/fine-summary")
-            .header(USER_HEADER, requester.getId().toString()));
+            .header(HttpHeaders.AUTHORIZATION, bearer(requester.getId())));
   }
 
   private ResultActions ledger(User requester, Long groupId, String query) throws Exception {
     return mockMvc.perform(
         get(GROUPS + "/" + groupId + "/fine-ledger" + query)
-            .header(USER_HEADER, requester.getId().toString()));
+            .header(HttpHeaders.AUTHORIZATION, bearer(requester.getId())));
   }
 
   // ---- 요약 ----

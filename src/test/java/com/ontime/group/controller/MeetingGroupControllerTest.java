@@ -14,7 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.ontime.TestcontainersConfiguration;
-import com.ontime.global.auth.LoginUserArgumentResolver;
+import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.group.domain.GroupMember;
 import com.ontime.group.domain.GroupRole;
 import com.ontime.group.domain.MeetingGroup;
@@ -45,6 +45,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.web.servlet.MockMvc;
@@ -59,7 +60,6 @@ import tools.jackson.databind.ObjectMapper;
 class MeetingGroupControllerTest {
 
   private static final String BASE = "/api/v1/meeting-groups";
-  private static final String USER_HEADER = LoginUserArgumentResolver.USER_ID_HEADER;
 
   // 서버 시각 2026-11-25 12:00 KST
   private static final Instant NOW = Instant.parse("2026-11-25T03:00:00Z");
@@ -74,6 +74,7 @@ class MeetingGroupControllerTest {
   }
 
   @Autowired private MockMvc mockMvc;
+  @Autowired private JwtProvider jwtProvider;
   @Autowired private ObjectMapper objectMapper;
   @Autowired private UserRepository userRepository;
   @Autowired private MeetingGroupRepository meetingGroupRepository;
@@ -101,6 +102,11 @@ class MeetingGroupControllerTest {
   }
 
   // ---- 헬퍼 ----
+
+  /** 지금 서버 시각으로 발급한 액세스 토큰의 Authorization 헤더 값. */
+  private String bearer(Long userId) {
+    return "Bearer " + jwtProvider.issue(userId).token();
+  }
 
   /** 정상 생성 요청. 2026-12-04 19:00 KST, 유예 5분, 결석 60분, 반경 200m, 벌금 3000원. */
   private static Map<String, Object> validRequest() {
@@ -137,7 +143,7 @@ class MeetingGroupControllerTest {
   private ResultActions create(Long userId, Map<String, Object> body) throws Exception {
     return mockMvc.perform(
         post(BASE)
-            .header(USER_HEADER, userId.toString())
+            .header(HttpHeaders.AUTHORIZATION, bearer(userId))
             .contentType(MediaType.APPLICATION_JSON)
             .content(objectMapper.writeValueAsString(body)));
   }
@@ -153,23 +159,23 @@ class MeetingGroupControllerTest {
   }
 
   private ResultActions list(Long userId, String query) throws Exception {
-    return mockMvc.perform(get(BASE + query).header(USER_HEADER, userId.toString()));
+    return mockMvc.perform(get(BASE + query).header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   private ResultActions getDetail(Long userId, Long groupId) throws Exception {
-    return mockMvc.perform(get(BASE + "/" + groupId).header(USER_HEADER, userId.toString()));
+    return mockMvc.perform(get(BASE + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   private ResultActions rename(Long userId, Long groupId, String name) throws Exception {
     return mockMvc.perform(
         patch(BASE + "/" + groupId)
-            .header(USER_HEADER, userId.toString())
+            .header(HttpHeaders.AUTHORIZATION, bearer(userId))
             .contentType(MediaType.APPLICATION_JSON)
             .content(objectMapper.writeValueAsString(Map.of("name", name))));
   }
 
   private ResultActions deleteGroup(Long userId, Long groupId) throws Exception {
-    return mockMvc.perform(delete(BASE + "/" + groupId).header(USER_HEADER, userId.toString()));
+    return mockMvc.perform(delete(BASE + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   /** 초대 코드 흐름 없이 사용자를 일반 멤버로 바로 넣는다. (참여 API는 GroupMemberControllerTest 에서 검증) */

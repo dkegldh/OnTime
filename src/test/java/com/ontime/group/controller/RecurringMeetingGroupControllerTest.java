@@ -12,7 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.ontime.TestcontainersConfiguration;
-import com.ontime.global.auth.LoginUserArgumentResolver;
+import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.group.domain.FineType;
 import com.ontime.group.domain.GroupType;
 import com.ontime.group.domain.MeetingGroup;
@@ -49,6 +49,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -65,7 +66,6 @@ import tools.jackson.databind.ObjectMapper;
 class RecurringMeetingGroupControllerTest {
 
   private static final String BASE = "/api/v1/meeting-groups";
-  private static final String USER_HEADER = LoginUserArgumentResolver.USER_ID_HEADER;
   private static final Instant NOW = MutableClockConfig.NOW;
 
   // 기본 요청의 회차: 2026-11-30(월) ~ 2026-12-13(일), 월·수 19:00 KST (= 10:00 UTC)
@@ -75,6 +75,7 @@ class RecurringMeetingGroupControllerTest {
   private static final Instant FOURTH = Instant.parse("2026-12-09T10:00:00Z");
 
   @Autowired private MockMvc mockMvc;
+  @Autowired private JwtProvider jwtProvider;
   @Autowired private ObjectMapper objectMapper;
   @Autowired private MutableClock clock;
   @Autowired private JdbcTemplate jdbcTemplate;
@@ -106,6 +107,11 @@ class RecurringMeetingGroupControllerTest {
   }
 
   // ---- 헬퍼 ----
+
+  /** 지금 서버 시각으로 발급한 액세스 토큰의 Authorization 헤더 값. */
+  private String bearer(Long userId) {
+    return "Bearer " + jwtProvider.issue(userId).token();
+  }
 
   /** 정기 모임 정상 요청. 요일은 순서를 섞고 중복을 넣어 보낸다. */
   private static Map<String, Object> validRequest() {
@@ -145,7 +151,7 @@ class RecurringMeetingGroupControllerTest {
   private ResultActions create(Long userId, Map<String, Object> body) throws Exception {
     return mockMvc.perform(
         post(BASE)
-            .header(USER_HEADER, userId.toString())
+            .header(HttpHeaders.AUTHORIZATION, bearer(userId))
             .contentType(MediaType.APPLICATION_JSON)
             .content(objectMapper.writeValueAsString(body)));
   }
@@ -165,7 +171,7 @@ class RecurringMeetingGroupControllerTest {
         mockMvc
             .perform(
                 post(BASE + "/" + groupId + "/invite-codes")
-                    .header(USER_HEADER, ownerId.toString()))
+                    .header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
             .andExpect(status().isCreated())
             .andReturn()
             .getResponse()
@@ -177,7 +183,7 @@ class RecurringMeetingGroupControllerTest {
     mockMvc
         .perform(
             post(BASE + "/members")
-                .header(USER_HEADER, userId.toString())
+                .header(HttpHeaders.AUTHORIZATION, bearer(userId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(Map.of("inviteCode", code))))
         .andExpect(status().isCreated());
@@ -483,7 +489,7 @@ class RecurringMeetingGroupControllerTest {
 
     // when
     mockMvc
-        .perform(delete(BASE + "/" + groupId + "/members/me").header(USER_HEADER, guestId.toString()))
+        .perform(delete(BASE + "/" + groupId + "/members/me").header(HttpHeaders.AUTHORIZATION, bearer(guestId)))
         .andExpect(status().isNoContent());
 
     // then
