@@ -310,4 +310,40 @@ class SocialProfileTest {
     // then
     assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
   }
+
+  @Test
+  @DisplayName("NUL 을 지우면 20자 이하가 되는 닉네임은 자르지 않는다 (길이는 지운 뒤에 셈)")
+  void of_shortNicknamePaddedWithNul_keptWhole() {
+    // given: "가" + NUL 20개 (원본 21자, 지운 뒤 1자)
+    String nickname = "가" + "\u0000".repeat(20);
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("가");
+  }
+
+  @Test
+  @DisplayName("자른 끝(20번째 글자)이 전각 공백이면 지운다")
+  void of_truncationEndsWithIdeographicSpace_stripped() {
+    // given: 한글 19자 + 전각 공백 + 한글 1자 (21자)
+    String nickname = "가나다라마바사아자차카타파하가나다라마" + "\u3000" + "바";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then: 앞 20자에서 끝의 전각 공백을 지운 19자
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마");
+  }
+
+  @Test
+  @DisplayName("저장할 수 없는 문자를 지우면 보이지 않는 문자만 남는 닉네임은 기본 닉네임 '사용자'를 쓴다")
+  void of_unstorableAndInvisibleOnly_usesDefault() {
+    // when
+    SocialProfile profile = profile("\u0000\u3164", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
+  }
 }
