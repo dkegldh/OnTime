@@ -10,7 +10,7 @@ import java.util.Set;
  *   <li>저장할 수 없는 문자: 제어 문자(C0, DEL, C1)와 짝이 맞지 않는 서로게이트. PostgreSQL 은 NUL 을 저장하지 못하고(가입·변경
  *       트랜잭션 실패), 짝 없는 서로게이트는 UTF-8 로 바꿀 수 없어 저장 값이 원래 값과 달라진다.
  *   <li>보이지 않는 문자: 공백(NBSP, 전각 공백 포함), 폭 없는 문자(U+200B 등 서식 문자), 한글 채움 문자. 닉네임이 이것만으로 되어
- *       있으면 공백뿐인 것으로 본다.
+ *       있으면 공백뿐인 것으로 본다. 앞뒤에 붙은 것은 {@link #stripInvisible} 로 지운다.
  * </ul>
  *
  * <p>규칙을 어떻게 적용할지(거절할지, 지우고 기본값을 쓸지)는 부르는 쪽이 정한다.
@@ -37,6 +37,41 @@ public final class NicknameCharacters {
   /** 비었거나 보이지 않는 문자로만 되어 있으면 true. */
   public static boolean isBlankOrInvisible(String text) {
     return text.codePoints().allMatch(NicknameCharacters::isInvisible);
+  }
+
+  /**
+   * 앞뒤의 보이지 않는 문자를 지운다. {@code String.strip()} 이 남기는 NBSP, BOM(U+FEFF), 폭 없는 공백(U+200B), 한글 채움 문자도
+   * 지운다. 가운데의 보이지 않는 문자(예: {@code "지각\u00A0대장"})는 그대로 둔다.
+   *
+   * <p>태그 문자(U+E0000~U+E007F)는 지우지 않는다. 잉글랜드·스코틀랜드 깃발 같은 이모지는 검은 깃발 뒤에 태그 문자가 붙은
+   * 것이라, 끝의 태그 문자를 지우면 다른 이모지(검은 깃발)로 바뀐다.
+   */
+  public static String stripInvisible(String text) {
+    int start = 0;
+    int end = text.length();
+    while (start < end) {
+      int codePoint = text.codePointAt(start);
+      if (!isStrippable(codePoint)) {
+        break;
+      }
+      start += Character.charCount(codePoint);
+    }
+    while (end > start) {
+      int codePoint = text.codePointBefore(end);
+      if (!isStrippable(codePoint)) {
+        break;
+      }
+      end -= Character.charCount(codePoint);
+    }
+    return text.substring(start, end);
+  }
+
+  private static boolean isStrippable(int codePoint) {
+    return isInvisible(codePoint) && !isTag(codePoint);
+  }
+
+  private static boolean isTag(int codePoint) {
+    return codePoint >= 0xE0000 && codePoint <= 0xE007F;
   }
 
   private static boolean isUnstorable(int codePoint) {

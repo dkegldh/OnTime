@@ -47,8 +47,9 @@ public class User extends BaseTimeEntity {
   }
 
   /**
-   * 사용자가 직접 입력한 닉네임으로 바꾼다. 앞뒤 공백을 지운 뒤 1~{@value #NICKNAME_MAX_LENGTH}자(코드 포인트 기준)여야 하고,
-   * 아니면 {@code VALIDATION_FAILED} 로 거절하고 닉네임을 바꾸지 않는다.
+   * 사용자가 직접 입력한 닉네임으로 바꾼다. 앞뒤의 공백과 보이지 않는 문자(NBSP, BOM, 폭 없는 공백 등)를 지운 뒤
+   * 1~{@value #NICKNAME_MAX_LENGTH}자(코드 포인트 기준)여야 하고, 아니면 {@code VALIDATION_FAILED} 로 거절하고 닉네임을 바꾸지
+   * 않는다.
    *
    * <ul>
    *   <li>길면 자르지 않는다. 소셜 닉네임(초깃값)과 달리 사용자가 입력한 값을 몰래 바꾸지 않기 위해서다.
@@ -61,7 +62,7 @@ public class User extends BaseTimeEntity {
     if (nickname == null) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
-    String stripped = nickname.strip();
+    String stripped = NicknameCharacters.stripInvisible(nickname);
     int length = stripped.codePointCount(0, stripped.length());
     if (length == 0
         || length > NICKNAME_MAX_LENGTH

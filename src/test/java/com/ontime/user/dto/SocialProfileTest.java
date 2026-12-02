@@ -13,6 +13,9 @@ class SocialProfileTest {
 
   private static final String URL_PREFIX = "https://img.example.com/";
 
+  /** 잉글랜드 깃발: 검은 깃발(U+1F3F4) 뒤에 태그 문자(U+E0067 ... U+E007F) 6개. 코드 포인트 7개. */
+  private static final String ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿";
+
   /** 길이가 정확히 {@code length} 인 URL. */
   private static String urlOfLength(int length) {
     return URL_PREFIX + "a".repeat(length - URL_PREFIX.length());
@@ -299,16 +302,16 @@ class SocialProfileTest {
   }
 
   @Test
-  @DisplayName("자른 앞 20자가 모두 보이지 않는 문자면 기본 닉네임 '사용자'를 쓴다")
-  void of_truncatedToInvisibleOnly_usesDefault() {
-    // given: 한글 채움 문자 20개 + 보이는 글자
+  @DisplayName("앞의 보이지 않는 문자를 먼저 지운 뒤 자르므로, 앞에 한글 채움 문자 20개가 있어도 보이는 글자가 남는다")
+  void of_leadingInvisibleBeforeTruncation_strippedFirst() {
+    // given: 한글 채움 문자 20개 + 보이는 글자 (#50 전에는 앞 20자가 채움 문자뿐이라 '사용자')
     String nickname = "\u3164".repeat(20) + "가";
 
     // when
     SocialProfile profile = profile(nickname, null);
 
     // then
-    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
+    assertThat(profile.nickname()).isEqualTo("가");
   }
 
   @Test
@@ -342,6 +345,83 @@ class SocialProfileTest {
   void of_unstorableAndInvisibleOnly_usesDefault() {
     // when
     SocialProfile profile = profile("\u0000\u3164", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
+  }
+
+  // ---- 앞뒤의 보이지 않는 문자 (#50) ----
+
+  @ParameterizedTest(name = "[{index}] {0}")
+  @ValueSource(
+      strings = {
+        "\uFEFF지각대장", // BOM
+        "\u00A0지각대장\u00A0", // NBSP
+        "\u2007지각대장\u202F", // 숫자 폭 공백, 좁은 NBSP
+        "\u200B지각대장\u200B", // 폭 없는 공백
+        "\u3164지각대장\uFFA0", // 한글 채움 문자
+        " \uFEFF\u00A0\u200B 지각대장 \u200B\u00A0 ", // 일반 공백과 섞임
+      })
+  @DisplayName("닉네임 앞뒤의 보이지 않는 문자(BOM, NBSP, 폭 없는 공백, 한글 채움 문자)는 지운다")
+  void of_nicknameWithSurroundingInvisible_stripped(String nickname) {
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("가운데의 폭 없는 공백은 지우지 않는다 (앞뒤만 지움)")
+  void of_nicknameWithInnerZeroWidthSpace_kept() {
+    // when
+    SocialProfile profile = profile("\u200B지각\u200B대장\u200B", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각\u200B대장");
+  }
+
+  @Test
+  @DisplayName("앞의 BOM 을 먼저 지운 뒤 자르므로, BOM 이 붙은 20자 닉네임은 20자를 모두 유지한다")
+  void of_leadingBomPlusTwentyChars_keepsAllTwenty() {
+    // given
+    String hangul20 = "가나다라마바사아자차카타파하가나다라마바";
+
+    // when
+    SocialProfile profile = profile("\uFEFF" + hangul20, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(hangul20);
+  }
+
+  @Test
+  @DisplayName("자른 끝(20번째 글자)이 폭 없는 공백이면 지운다")
+  void of_truncationEndsWithZeroWidthSpace_stripped() {
+    // given: 한글 19자 + 폭 없는 공백 + 한글 1자 (21자)
+    String nickname = "가나다라마바사아자차카타파하가나다라마" + "\u200B" + "바";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then: 앞 20자에서 끝의 폭 없는 공백을 지운 19자
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마");
+  }
+
+  @Test
+  @DisplayName("끝의 잉글랜드 깃발 이모지는 태그 문자까지 그대로 둔다 (지우면 검은 깃발로 바뀜)")
+  void of_nicknameEndsWithTagSequenceFlag_kept() {
+    // when
+    SocialProfile profile = profile("축구" + ENGLAND_FLAG, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("축구" + ENGLAND_FLAG);
+  }
+
+  @Test
+  @DisplayName("태그 문자로만 되어 있으면 지우지 않고 남지만 보이지 않는 문자뿐이라 기본 닉네임 '사용자'를 쓴다")
+  void of_nicknameTagCharactersOnly_usesDefault() {
+    // when: U+E0067 U+E0062 (태그 문자 2개)
+    SocialProfile profile = profile("\uDB40\uDC67\uDB40\uDC62", null);
 
     // then
     assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);

@@ -188,6 +188,18 @@ class UserControllerTest {
   }
 
   @Test
+  @DisplayName("앞뒤의 BOM, NBSP, 폭 없는 공백을 지우고 저장한다")
+  void changeNickname_surroundingInvisible_strippedAndSaved() throws Exception {
+    // when
+    ResultActions result =
+        changeNickname(userId, Map.of("nickname", "\uFEFF\u00A0지각 대장\u200B"));
+
+    // then
+    result.andExpect(status().isOk()).andExpect(jsonPath("$.nickname").value("지각 대장"));
+    assertThat(storedNickname()).isEqualTo("지각 대장");
+  }
+
+  @Test
   @DisplayName("한글 20자는 저장한다 (경계)")
   void changeNickname_twentyChars_saved() throws Exception {
     // when
