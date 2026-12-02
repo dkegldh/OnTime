@@ -14,7 +14,7 @@ class SocialProfileTest {
   private static final String URL_PREFIX = "https://img.example.com/";
 
   /** 잉글랜드 깃발: 검은 깃발(U+1F3F4) 뒤에 태그 문자(U+E0067 ... U+E007F) 6개. 코드 포인트 7개. */
-  private static final String ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿";
+  private static final String ENGLAND_FLAG = "\uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67\uDB40\uDC7F";
 
   /** 길이가 정확히 {@code length} 인 URL. */
   private static String urlOfLength(int length) {
@@ -431,7 +431,7 @@ class SocialProfileTest {
   @DisplayName("자른 앞 20자가 모두 태그 문자(지우지 않는 보이지 않는 문자)면 기본 닉네임 '사용자'를 쓴다 (자른 뒤에 판정)")
   void of_truncatedToTagCharactersOnly_usesDefault() {
     // given: 태그 문자 20개 + 보이는 글자 (자르기 전에는 보이는 글자가 있음)
-    String nickname = "󠁧".repeat(20) + "가";
+    String nickname = "\uDB40\uDC67".repeat(20) + "가";
 
     // when
     SocialProfile profile = profile(nickname, null);
@@ -444,7 +444,7 @@ class SocialProfileTest {
   @DisplayName("앞뒤의 보충 평면 서식 문자(U+1D173)도 서로게이트 쌍째로 지운다 (반쪽 서로게이트가 남지 않음)")
   void of_nicknameWithSurroundingSupplementaryFormat_stripped() {
     // when
-    SocialProfile profile = profile("𝅳지각대장𝅳", null);
+    SocialProfile profile = profile("\uD834\uDD73지각대장\uD834\uDD73", null);
 
     // then
     assertThat(profile.nickname()).isEqualTo("지각대장");

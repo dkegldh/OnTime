@@ -47,7 +47,8 @@ public final class NicknameCharacters {
    * 것이라, 끝의 태그 문자를 지우면 다른 이모지(검은 깃발)로 바뀐다.
    *
    * <p>숫자 앞에 붙는 기호(아랍 숫자 기호 U+0600 등, 유니코드 Prepended_Concatenation_Mark)도 지우지 않는다. 서식 문자(Cf)로
-   * 분류되지만 화면에 보이고, 원래 문자열 맨 앞에 오므로 지우면 보이는 글자가 사라진다.
+   * 분류되지만 뒤의 숫자와 함께 화면에 보이고, 원래 문자열 맨 앞에 오므로 지우면 보이는 글자가 사라진다. 이 기호만 있고 숫자가
+   * 없으면 {@link #isBlankOrInvisible} 은 보이지 않는 문자뿐으로 본다(#46 부터의 판정 그대로).
    */
   public static String stripInvisible(String text) {
     int start = 0;
@@ -82,6 +83,7 @@ public final class NicknameCharacters {
     return (codePoint >= 0x0600 && codePoint <= 0x0605)
         || codePoint == 0x06DD
         || codePoint == 0x070F
+        // U+0890, U+0891 은 Unicode 14 문자라 Java 17(Unicode 13)에서는 미할당이다. JDK 를 올리면 효력이 생긴다.
         || codePoint == 0x0890
         || codePoint == 0x0891
         || codePoint == 0x08E2

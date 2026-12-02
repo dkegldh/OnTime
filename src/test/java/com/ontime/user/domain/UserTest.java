@@ -22,7 +22,7 @@ class UserTest {
   private static final String EMOJI_20 = "😀".repeat(20);
 
   /** 잉글랜드 깃발: 검은 깃발(U+1F3F4) 뒤에 태그 문자(U+E0067 ... U+E007F) 6개. 코드 포인트 7개. */
-  private static final String ENGLAND_FLAG = "🏴󠁧󠁢󠁥󠁮󠁧󠁿";
+  private static final String ENGLAND_FLAG = "\uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67\uDB40\uDC7F";
 
   private static User user() {
     return User.create(ORIGINAL);
@@ -252,23 +252,33 @@ class UserTest {
     User user = user();
 
     // when
-    user.changeNickname("𝅳지각대장𝅳");
+    user.changeNickname("\uD834\uDD73지각대장\uD834\uDD73");
 
     // then
     assertThat(user.getNickname()).isEqualTo("지각대장");
   }
 
-  @Test
-  @DisplayName("맨 앞의 아랍 숫자 기호(U+0600)는 보이는 서식 문자라 지우지 않는다")
-  void changeNickname_leadingPrependedMark_kept() {
+  @ParameterizedTest(name = "[{index}] {0}")
+  @ValueSource(
+      strings = {
+        "\u0600123", // 아랍 숫자 기호 (범위 시작)
+        "\u0605123", // 범위 끝
+        "\u06DD123", // 아야 끝 표시
+        "\u070F123", // 시리아 약어 표시
+        "\u08E2123", // 아랍 디스퓨티드 끝 아야
+        "\uD804\uDCBD123", // 카이티 숫자 기호 U+110BD (보충 평면)
+        "\uD804\uDCCD123", // 카이티 숫자 기호 위 U+110CD
+      })
+  @DisplayName("맨 앞의 숫자 앞 기호(Prepended_Concatenation_Mark)는 보이는 서식 문자라 지우지 않는다")
+  void changeNickname_leadingPrependedMark_kept(String nickname) {
     // given
     User user = user();
 
     // when
-    user.changeNickname("\u0600123");
+    user.changeNickname(nickname);
 
     // then
-    assertThat(user.getNickname()).isEqualTo("\u0600123");
+    assertThat(user.getNickname()).isEqualTo(nickname);
   }
 
   @Test
@@ -278,9 +288,9 @@ class UserTest {
     User user = user();
 
     // when
-    user.changeNickname("󠁧가");
+    user.changeNickname("\uDB40\uDC67가");
 
     // then
-    assertThat(user.getNickname()).isEqualTo("󠁧가");
+    assertThat(user.getNickname()).isEqualTo("\uDB40\uDC67가");
   }
 }
