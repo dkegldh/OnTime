@@ -30,7 +30,9 @@ public class UserController {
 
   @Operation(
       summary = "닉네임 변경",
-      description = "앞뒤 공백을 지운 뒤 1~20자(이모지 1개 = 1자). 넘으면 자르지 않고 400 VALIDATION_FAILED.")
+      description =
+          "앞뒤의 공백과 보이지 않는 문자(NBSP, BOM, 폭 없는 공백 등)를 지운 뒤 1~20자(이모지 1개 = 1자)."
+              + " 넘으면 자르지 않고 400 VALIDATION_FAILED.")
   @PatchMapping
   public UserResponse changeNickname(
       @LoginUser Long userId, @Valid @RequestBody ChangeNicknameRequest request) {

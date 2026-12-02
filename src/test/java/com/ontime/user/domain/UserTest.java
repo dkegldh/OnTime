@@ -21,6 +21,9 @@ class UserTest {
   /** 이모지(서로게이트 쌍) 20개: 코드 포인트 20, UTF-16 길이 40. */
   private static final String EMOJI_20 = "😀".repeat(20);
 
+  /** 잉글랜드 깃발: 검은 깃발(U+1F3F4) 뒤에 태그 문자(U+E0067 ... U+E007F) 6개. 코드 포인트 7개. */
+  private static final String ENGLAND_FLAG = "\uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67\uDB40\uDC7F";
+
   private static User user() {
     return User.create(ORIGINAL);
   }
@@ -164,5 +167,130 @@ class UserTest {
   @DisplayName("짝이 맞지 않는 서로게이트가 있으면 거절하며 닉네임은 그대로다")
   void changeNickname_loneSurrogate_rejected(String nickname) {
     assertRejectedAndUnchanged(user(), nickname);
+  }
+
+  // ---- 앞뒤의 보이지 않는 문자 (#50) ----
+
+  @ParameterizedTest(name = "[{index}] {0}")
+  @ValueSource(
+      strings = {
+        "\uFEFF지각대장", // BOM
+        "\u00A0지각대장\u00A0", // NBSP
+        "\u2007지각대장\u202F", // 숫자 폭 공백, 좁은 NBSP
+        "\u200B지각대장\u200B", // 폭 없는 공백
+        "\u3164지각대장\uFFA0", // 한글 채움 문자
+        " \uFEFF\u00A0\u200B 지각대장 \u200B\u00A0 ", // 일반 공백과 섞임
+      })
+  @DisplayName("앞뒤의 보이지 않는 문자(BOM, NBSP, 폭 없는 공백, 한글 채움 문자)를 지우고 저장한다")
+  void changeNickname_surroundingInvisible_stripped(String nickname) {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname(nickname);
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("가운데의 폭 없는 공백은 지우지 않는다 (앞뒤만 지움)")
+  void changeNickname_innerZeroWidthSpace_kept() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("\u200B지각\u200B대장\u200B");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("지각\u200B대장");
+  }
+
+  @Test
+  @DisplayName("앞뒤의 보이지 않는 문자를 빼고 20자면 허용한다 (지운 값으로 길이를 셈)")
+  void changeNickname_twentyCharsWithSurroundingInvisible_allowed() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("\u00A0" + HANGUL_20 + "\uFEFF");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo(HANGUL_20);
+  }
+
+  @Test
+  @DisplayName("앞뒤의 보이지 않는 문자를 빼고 21자면 거절하며 닉네임은 그대로다")
+  void changeNickname_twentyOneCharsWithSurroundingInvisible_rejected() {
+    assertRejectedAndUnchanged(user(), "\u00A0" + HANGUL_20 + "사\uFEFF");
+  }
+
+  @Test
+  @DisplayName("끝의 잉글랜드 깃발 이모지는 태그 문자까지 그대로 둔다 (지우면 검은 깃발로 바뀜)")
+  void changeNickname_endsWithTagSequenceFlag_kept() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("축구" + ENGLAND_FLAG);
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("축구" + ENGLAND_FLAG);
+  }
+
+  @Test
+  @DisplayName("태그 문자로만 되어 있으면 (지우지 않고 남지만) 보이지 않는 문자뿐이라 거절하며 닉네임은 그대로다")
+  void changeNickname_tagCharactersOnly_rejected() {
+    // U+E0067 U+E0062
+    assertRejectedAndUnchanged(user(), "\uDB40\uDC67\uDB40\uDC62");
+  }
+
+  @Test
+  @DisplayName("앞뒤의 보충 평면 서식 문자(U+1D173)도 서로게이트 쌍째로 지운다 (반쪽 서로게이트가 남지 않음)")
+  void changeNickname_surroundingSupplementaryFormat_stripped() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("\uD834\uDD73지각대장\uD834\uDD73");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("지각대장");
+  }
+
+  @ParameterizedTest(name = "[{index}] {0}")
+  @ValueSource(
+      strings = {
+        "\u0600123", // 아랍 숫자 기호 (범위 시작)
+        "\u0605123", // 범위 끝
+        "\u06DD123", // 아야 끝 표시
+        "\u070F123", // 시리아 약어 표시
+        "\u08E2123", // 아랍 디스퓨티드 끝 아야
+        "\uD804\uDCBD123", // 카이티 숫자 기호 U+110BD (보충 평면)
+        "\uD804\uDCCD123", // 카이티 숫자 기호 위 U+110CD
+      })
+  @DisplayName("맨 앞의 숫자 앞 기호(Prepended_Concatenation_Mark)는 보이는 서식 문자라 지우지 않는다")
+  void changeNickname_leadingPrependedMark_kept(String nickname) {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname(nickname);
+
+    // then
+    assertThat(user.getNickname()).isEqualTo(nickname);
+  }
+
+  @Test
+  @DisplayName("맨 앞의 태그 문자도 지우지 않는다 (태그 문자는 앞뒤 모두 지우지 않음)")
+  void changeNickname_leadingTagCharacter_kept() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("\uDB40\uDC67가");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("\uDB40\uDC67가");
   }
 }
