@@ -263,6 +263,16 @@ class LoginUserIntegrationTest {
   }
 
   @Test
+  @DisplayName("Swagger UI 는 토큰 없이 열린다")
+  void swaggerUi_noToken_ok() throws Exception {
+    // when
+    ResultActions result = mockMvc.perform(get("/swagger-ui/index.html"));
+
+    // then
+    result.andExpect(status().isOk());
+  }
+
+  @Test
   @DisplayName("API 문서는 토큰 없이 볼 수 있고, 인증 방식은 HTTP Bearer(JWT) 다")
   void apiDocs_noToken_okWithBearerScheme() throws Exception {
     // when

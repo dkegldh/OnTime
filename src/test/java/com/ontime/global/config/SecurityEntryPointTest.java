@@ -59,8 +59,11 @@ class SecurityEntryPointTest {
     // then
     assertThat(response.getStatusCode().value()).isEqualTo(401);
     assertThat(response.getHeaders().getLocation()).isNull();
-    assertThat(response.getHeaders().getContentType())
-        .satisfies(type -> assertThat(type.isCompatibleWith(MediaType.APPLICATION_JSON)).isTrue());
+    MediaType contentType = response.getHeaders().getContentType();
+    assertThat(contentType).isNotNull();
+    assertThat(contentType.isCompatibleWith(MediaType.APPLICATION_JSON))
+        .as("Content-Type %s 는 application/json 이어야 한다", contentType)
+        .isTrue();
     assertThat(response.getBody())
         .contains("\"code\":\"UNAUTHORIZED\"")
         .contains("\"message\":\"로그인이 필요해요.\"");
