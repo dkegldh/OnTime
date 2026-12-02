@@ -1,5 +1,8 @@
 package com.ontime.global.config;
 
+import com.ontime.global.auth.ApiAuthenticationEntryPoint;
+import com.ontime.global.auth.jwt.JwtAuthenticationFilter;
+import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.global.auth.oauth.NonPersistingAuthorizedClientRepository;
 import com.ontime.global.auth.oauth.OAuth2LoginFailureHandler;
 import com.ontime.global.auth.oauth.OAuth2LoginSuccessHandler;
@@ -16,10 +19,11 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.Http403ForbiddenEntryPoint;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableWebSecurity
@@ -29,12 +33,14 @@ public class SecurityConfig {
   private final SocialOAuth2UserService socialOAuth2UserService;
   private final OAuth2LoginSuccessHandler oauth2LoginSuccessHandler;
   private final OAuth2LoginFailureHandler oauth2LoginFailureHandler;
+  private final JwtProvider jwtProvider;
+  private final ObjectMapper objectMapper;
 
   @Bean
   public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
     http
         // 리프레시 토큰 쿠키는 SameSite=Strict 라 다른 사이트에서 시작한 요청에 실리지 않는다. 그 밖의 API 는 쿠키가 아니라
-        // 헤더로 인증하므로 CSRF 토큰을 쓰지 않는다.
+        // Authorization 헤더(액세스 토큰)로 인증하므로 CSRF 토큰을 쓰지 않는다.
         .csrf(csrf -> csrf.disable())
         .cors(Customizer.withDefaults())
         // STATELESS 는 SecurityContext 를 세션에 저장하지 않는다는 뜻이다. 소셜 로그인의 인가 요청(state)은 Spring 기본
@@ -47,13 +53,16 @@ public class SecurityConfig {
             // 토큰 발급·재발급·로그아웃은 액세스 토큰 없이 부른다. (/api/** 를 인증 필수로 바꿔도 열려 있어야 함)
             .requestMatchers("/api/v1/auth/**")
             .permitAll()
-            // Phase 4(JWT) 전까지 API 인증은 @LoginUser(X-User-Id)가 담당한다.
+            // 그 밖의 API 는 액세스 토큰이 있어야 한다. @LoginUser 를 빠뜨린 API 도 열리지 않는다.
             .requestMatchers("/api/**")
-            .permitAll()
+            .authenticated()
             .anyRequest().authenticated())
-        // oauth2Login 을 켜면 기본 진입점이 Spring 기본 로그인 페이지(/login) 리다이렉트로 바뀐다. REST API 서버라 그 전과
-        // 같은 403 을 유지한다. (없는 경로 등 /error 디스패치도 여기로 온다)
-        .exceptionHandling(e -> e.authenticationEntryPoint(new Http403ForbiddenEntryPoint()))
+        .addFilterBefore(
+            new JwtAuthenticationFilter(jwtProvider), UsernamePasswordAuthenticationFilter.class)
+        // oauth2Login 을 켜면 기본 진입점이 Spring 기본 로그인 페이지(/login) 리다이렉트로 바뀐다. REST API 서버라 /api/** 는
+        // 401 JSON, 그 밖의 경로는 403 으로 끝낸다.
+        .exceptionHandling(
+            e -> e.authenticationEntryPoint(new ApiAuthenticationEntryPoint(objectMapper)))
         // 시작: /oauth2/authorization/{google|kakao}, 콜백: /login/oauth2/code/{registrationId}
         .oauth2Login(oauth2 -> oauth2
             .authorizedClientRepository(new NonPersistingAuthorizedClientRepository())
