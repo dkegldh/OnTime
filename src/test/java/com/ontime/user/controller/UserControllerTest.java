@@ -105,7 +105,7 @@ class UserControllerTest {
 
   @Test
   @DisplayName("내 정보를 조회하면 id, 닉네임, 프로필 이미지를 돌려준다")
-  void getMe_returnsMyProfile() throws Exception {
+  void getMe_validToken_returnsMyProfile() throws Exception {
     // when
     ResultActions result = getMe(userId);
 
@@ -229,19 +229,46 @@ class UserControllerTest {
   }
 
   @Test
-  @DisplayName("nickname 필드가 없거나 null 이면 400 이며 닉네임은 그대로다")
-  void changeNickname_missingOrNull_badRequestAndUnchanged() throws Exception {
-    // given
-    Map<String, Object> nullNickname = new LinkedHashMap<>();
-    nullNickname.put("nickname", null);
-
+  @DisplayName("nickname 필드가 없으면 400 이며 닉네임은 그대로다")
+  void changeNickname_missingField_badRequestAndUnchanged() throws Exception {
     // when
-    ResultActions missing = changeNicknameRaw(userId, "{}");
-    ResultActions nullValue = changeNickname(userId, nullNickname);
+    ResultActions result = changeNicknameRaw(userId, "{}");
 
     // then
-    expectValidationFailed(missing);
-    expectValidationFailed(nullValue);
+    expectValidationFailed(result);
+    assertThat(storedNickname()).isEqualTo(ORIGINAL);
+  }
+
+  @Test
+  @DisplayName("nickname 이 null 이면 400 이며 닉네임은 그대로다")
+  void changeNickname_nullNickname_badRequestAndUnchanged() throws Exception {
+    // when
+    ResultActions result = changeNicknameRaw(userId, "{\"nickname\":null}");
+
+    // then
+    expectValidationFailed(result);
+    assertThat(storedNickname()).isEqualTo(ORIGINAL);
+  }
+
+  @Test
+  @DisplayName("NUL 문자가 든 닉네임은 500 이 아니라 400 이며 닉네임은 그대로다 (PostgreSQL 은 NUL 을 저장하지 못함)")
+  void changeNickname_nulCharacter_badRequestAndUnchanged() throws Exception {
+    // when
+    ResultActions result = changeNicknameRaw(userId, "{\"nickname\":\"a\\u0000b\"}");
+
+    // then
+    expectValidationFailed(result);
+    assertThat(storedNickname()).isEqualTo(ORIGINAL);
+  }
+
+  @Test
+  @DisplayName("한글 채움 문자로만 된 닉네임은 400 이며 닉네임은 그대로다")
+  void changeNickname_hangulFillerOnly_badRequestAndUnchanged() throws Exception {
+    // when
+    ResultActions result = changeNickname(userId, Map.of("nickname", "\u3164\u3164\u3164"));
+
+    // then
+    expectValidationFailed(result);
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
@@ -276,7 +303,7 @@ class UserControllerTest {
 
   @Test
   @DisplayName("닉네임을 바꾸면 내 토큰의 사용자만 바뀌고 다른 사용자는 그대로다")
-  void changeNickname_onlyChangesTokenUser() throws Exception {
+  void changeNickname_otherUserExists_otherUnchanged() throws Exception {
     // given
     Long otherId = userRepository.save(User.create("남")).getId();
 
@@ -289,7 +316,7 @@ class UserControllerTest {
 
   @Test
   @DisplayName("바꾼 닉네임이 그룹 멤버 목록에 보인다")
-  void changeNickname_reflectedInGroupMemberList() throws Exception {
+  void changeNickname_groupMember_reflectedInMemberList() throws Exception {
     // given: 내가 만든 그룹 (2026-12-04 19:00 KST, 서버 시각 2026-11-25 이후)
     Map<String, Object> group = new LinkedHashMap<>();
     group.put("name", "금요일 모임");
