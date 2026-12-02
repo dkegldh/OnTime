@@ -130,4 +130,31 @@ class UserTest {
   void changeNickname_blank_rejected(String nickname) {
     assertRejectedAndUnchanged(user(), nickname);
   }
+
+  @ParameterizedTest(name = "[{index}] U+{0}")
+  @ValueSource(strings = {"a\u0000b", "지각\n대장", "지각\u0007대장"})
+  @DisplayName("가운데에 제어 문자(NUL, 줄바꿈 등)가 있으면 거절하며 닉네임은 그대로다")
+  void changeNickname_controlCharacter_rejected(String nickname) {
+    assertRejectedAndUnchanged(user(), nickname);
+  }
+
+  @ParameterizedTest(name = "[{index}] \"{0}\"")
+  @ValueSource(strings = {"\u00A0", "\u200B", "\u3164\u3164", "\uFFA0", "\u115F\u1160", "\u200B\u00A0\u3164"})
+  @DisplayName("보이지 않는 문자(NBSP, 폭 없는 공백, 한글 채움 문자)로만 되어 있으면 공백뿐으로 보고 거절한다")
+  void changeNickname_invisibleOnly_rejected(String nickname) {
+    assertRejectedAndUnchanged(user(), nickname);
+  }
+
+  @Test
+  @DisplayName("보이는 글자 사이의 NBSP 는 허용한다 (보이지 않는 문자뿐일 때만 거절)")
+  void changeNickname_visibleWithInnerNbsp_allowed() {
+    // given
+    User user = user();
+
+    // when
+    user.changeNickname("지각\u00A0대장");
+
+    // then
+    assertThat(user.getNickname()).isEqualTo("지각\u00A0대장");
+  }
 }
