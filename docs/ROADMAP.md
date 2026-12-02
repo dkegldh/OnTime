@@ -3,7 +3,7 @@
 > 단계가 끝날 때마다 체크하고, 현재 단계를 갱신합니다.
 > 각 하위 항목은 GitHub 이슈 하나 단위입니다.
 
-**현재 단계: Phase 4**
+**현재 단계: Phase 5**
 
 ### Phase 0. 초기 세팅 ✅
 - [x] Docker Compose(PostgreSQL, Redis), 공통 예외 처리, Swagger, 헬스 체크
@@ -40,12 +40,12 @@
 
 완료 조건: 정기 모임에서 지각한 멤버에게 벌금이 자동으로 쌓이고 요약에 보인다.
 
-### Phase 4. 인증
+### Phase 4. 인증 ✅
 목표: OAuth2, JWT, Redis
 - [x] 구글, 카카오 OAuth2 로그인
 - [x] JWT 발급/재발급, 리프레시 토큰 Redis 저장, 로그아웃
 - [x] `@LoginUser` 를 JWT 기반으로 교체, `X-User-Id` 와 개발용 사용자 API 제거
-- [ ] `GET /me`, `PATCH /me` (닉네임 변경: 첫 로그인(`newUser=true`) 뒤 닉네임 설정 화면에서 사용)
+- [x] `GET /me`, `PATCH /me` (닉네임 변경: 첫 로그인(`newUser=true`) 뒤 닉네임 설정 화면에서 사용)
 
 완료 조건: 소셜 로그인 후 받은 토큰으로 Phase 1~3 기능을 그대로 쓸 수 있다.
 
