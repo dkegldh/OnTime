@@ -312,7 +312,7 @@ class SocialProfileTest {
   }
 
   @Test
-  @DisplayName("NUL 을 지우면 20자 이하가 되는 닉네임은 자르지 않는다 (길이는 지운 뒤에 셈)")
+  @DisplayName("원본은 20자를 넘어도 NUL 을 지워 20자 이하가 되면 자르지 않는다 (길이를 원본이 아니라 지운 값으로 셈)")
   void of_shortNicknamePaddedWithNul_keptWhole() {
     // given: "가" + NUL 20개 (원본 21자, 지운 뒤 1자)
     String nickname = "가" + "\u0000".repeat(20);
