@@ -131,14 +131,15 @@ class UserTest {
     assertRejectedAndUnchanged(user(), nickname);
   }
 
-  @ParameterizedTest(name = "[{index}] U+{0}")
-  @ValueSource(strings = {"a\u0000b", "지각\n대장", "지각\u0007대장"})
-  @DisplayName("가운데에 제어 문자(NUL, 줄바꿈 등)가 있으면 거절하며 닉네임은 그대로다")
+  @ParameterizedTest(name = "[{index}]")
+  @ValueSource(
+      strings = {"a\u0000b", "지각\n대장", "지각\u0007대장", "지각\u007F대장", "지각\u0085대장"})
+  @DisplayName("가운데에 제어 문자(NUL, 줄바꿈, 벨, DEL, C1)가 있으면 거절하며 닉네임은 그대로다")
   void changeNickname_controlCharacter_rejected(String nickname) {
     assertRejectedAndUnchanged(user(), nickname);
   }
 
-  @ParameterizedTest(name = "[{index}] \"{0}\"")
+  @ParameterizedTest(name = "[{index}]")
   @ValueSource(strings = {"\u00A0", "\u200B", "\u3164\u3164", "\uFFA0", "\u115F\u1160", "\u200B\u00A0\u3164"})
   @DisplayName("보이지 않는 문자(NBSP, 폭 없는 공백, 한글 채움 문자)로만 되어 있으면 공백뿐으로 보고 거절한다")
   void changeNickname_invisibleOnly_rejected(String nickname) {
@@ -156,5 +157,12 @@ class UserTest {
 
     // then
     assertThat(user.getNickname()).isEqualTo("지각\u00A0대장");
+  }
+
+  @ParameterizedTest(name = "[{index}]")
+  @ValueSource(strings = {"지각\uD800대장", "지각\uDC00", "\uD83D"})
+  @DisplayName("짝이 맞지 않는 서로게이트가 있으면 거절하며 닉네임은 그대로다")
+  void changeNickname_loneSurrogate_rejected(String nickname) {
+    assertRejectedAndUnchanged(user(), nickname);
   }
 }

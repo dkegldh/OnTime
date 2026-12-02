@@ -57,7 +57,8 @@ public class User extends BaseTimeEntity {
    * <ul>
    *   <li>길면 자르지 않는다. 소셜 닉네임(초깃값)과 달리 사용자가 입력한 값을 몰래 바꾸지 않기 위해서다.
    *   <li>길이는 DB {@code VARCHAR(n)} 처럼 코드 포인트로 센다(이모지 1개 = 1자).
-   *   <li>제어 문자(NUL, 가운데 줄바꿈 등)가 있으면 거절한다. PostgreSQL 은 NUL 을 저장하지 못해 500 이 된다.
+   *   <li>제어 문자(NUL, 가운데 줄바꿈 등)나 짝이 맞지 않는 서로게이트가 있으면 거절한다. PostgreSQL 은 NUL 을 저장하지 못해
+   *       500 이 되고, 짝 없는 서로게이트는 UTF-8 로 바꿀 수 없어 저장 값이 응답과 달라진다.
    *   <li>보이는 글자 없이 공백·폭 없는 문자·한글 채움 문자로만 되어 있으면 공백뿐인 것으로 보고 거절한다.
    * </ul>
    */
@@ -69,11 +70,17 @@ public class User extends BaseTimeEntity {
     int length = stripped.codePointCount(0, stripped.length());
     if (length == 0
         || length > NICKNAME_MAX_LENGTH
-        || stripped.codePoints().anyMatch(Character::isISOControl)
+        || stripped.codePoints().anyMatch(User::isUnstorable)
         || stripped.codePoints().allMatch(User::isInvisible)) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED);
     }
     this.nickname = stripped;
+  }
+
+  /** 제어 문자(C0, DEL, C1) 또는 짝이 맞지 않는 서로게이트. ({@code codePoints()} 는 짝 없는 서로게이트를 그대로 돌려준다) */
+  private static boolean isUnstorable(int codePoint) {
+    return Character.isISOControl(codePoint)
+        || Character.getType(codePoint) == Character.SURROGATE;
   }
 
   /** 공백(NBSP, 전각 공백 포함), 폭 없는 문자(U+200B 등 서식 문자), 한글 채움 문자. */

@@ -262,6 +262,17 @@ class UserControllerTest {
   }
 
   @Test
+  @DisplayName("짝이 맞지 않는 서로게이트가 든 닉네임은 400 이며 닉네임은 그대로다 (저장 값과 응답이 어긋나지 않게)")
+  void changeNickname_loneSurrogate_badRequestAndUnchanged() throws Exception {
+    // when
+    ResultActions result = changeNicknameRaw(userId, "{\"nickname\":\"지각\\uD800대장\"}");
+
+    // then
+    expectValidationFailed(result);
+    assertThat(storedNickname()).isEqualTo(ORIGINAL);
+  }
+
+  @Test
   @DisplayName("한글 채움 문자로만 된 닉네임은 400 이며 닉네임은 그대로다")
   void changeNickname_hangulFillerOnly_badRequestAndUnchanged() throws Exception {
     // when
