@@ -65,6 +65,32 @@ class SocialLoginServiceTest {
   }
 
   @Test
+  @DisplayName("제공자 닉네임에 NUL 이 있어도 가입에 성공하고, NUL 을 지운 닉네임으로 저장한다")
+  void login_nicknameWithNul_signsUpWithNulRemoved() {
+    // when
+    SocialLoginResult result = socialLoginService.login(kakao("2001", "지각\u0000대장", null));
+
+    // then
+    assertThat(result.newUser()).isTrue();
+    assertThat(userRepository.findById(result.userId()).orElseThrow().getNickname())
+        .isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("NUL 닉네임으로 가입한 계정은 다시 로그인하면 같은 사용자로 로그인된다 (계속 실패하지 않음)")
+  void login_nicknameWithNulTwice_secondLoginFindsSameUser() {
+    // given
+    Long firstUserId = socialLoginService.login(kakao("2002", "a\u0000b", null)).userId();
+
+    // when
+    SocialLoginResult second = socialLoginService.login(kakao("2002", "a\u0000b", null));
+
+    // then
+    assertThat(second.newUser()).isFalse();
+    assertThat(second.userId()).isEqualTo(firstUserId);
+  }
+
+  @Test
   @DisplayName("처음 보는 소셜 계정이면 제공자 닉네임·이미지로 사용자와 소셜 계정을 만들고 newUser=true")
   void login_firstTime_createsUserAndAccount() {
     // when

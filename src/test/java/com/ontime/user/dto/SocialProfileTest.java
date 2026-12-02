@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.ontime.user.domain.SocialProvider;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SocialProfileTest {
 
@@ -196,5 +198,152 @@ class SocialProfileTest {
     assertThatThrownBy(
             () -> SocialProfile.of(SocialProvider.GOOGLE, "1".repeat(256), "닉", null))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  // ---- 저장할 수 없는 문자 / 보이지 않는 문자 (#48) ----
+
+  @Test
+  @DisplayName("닉네임의 NUL 은 지운다 (거절하지 않음)")
+  void of_nicknameWithNul_nulRemoved() {
+    // when
+    SocialProfile profile = profile("지각\u0000대장", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @ParameterizedTest(name = "[{index}]")
+  @ValueSource(strings = {"지각\n대장", "지각\u0007대장", "지각\u007F대장", "지각\u0085대장"})
+  @DisplayName("가운데의 제어 문자(줄바꿈, 벨, DEL, C1)는 지운다")
+  void of_nicknameWithControlCharacter_removed(String nickname) {
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @ParameterizedTest(name = "[{index}]")
+  @ValueSource(strings = {"지각\uD800대장", "지각\uDC00대장"})
+  @DisplayName("짝이 맞지 않는 서로게이트는 지운다")
+  void of_nicknameWithLoneSurrogate_removed(String nickname) {
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("짝이 맞는 서로게이트(이모지)는 지우지 않는다")
+  void of_nicknameWithEmoji_emojiKept() {
+    // when
+    SocialProfile profile = profile("지각😀대장", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각😀대장");
+  }
+
+  @Test
+  @DisplayName("저장할 수 없는 문자만 있으면 지운 결과가 비어 기본 닉네임 '사용자'를 쓴다")
+  void of_nicknameOnlyUnstorable_usesDefault() {
+    // when
+    SocialProfile profile = profile("\u0000\uD800\u0007", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
+  }
+
+  @ParameterizedTest(name = "[{index}]")
+  @ValueSource(strings = {"\u3164\u3164", "\u00A0", "\u200B", "\uFFA0", "\u115F\u1160"})
+  @DisplayName("보이지 않는 문자(한글 채움 문자, NBSP, 폭 없는 공백)로만 되어 있으면 기본 닉네임 '사용자'를 쓴다")
+  void of_nicknameInvisibleOnly_usesDefault(String nickname) {
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
+  }
+
+  @Test
+  @DisplayName("보이는 글자 사이의 NBSP 는 그대로 둔다")
+  void of_visibleNicknameWithInnerNbsp_kept() {
+    // when
+    SocialProfile profile = profile("지각\u00A0대장", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각\u00A0대장");
+  }
+
+  @Test
+  @DisplayName("NUL 을 먼저 지운 뒤 앞뒤 공백을 지운다 (NUL 바깥의 공백도 남지 않음)")
+  void of_nulOutsideSpaces_removedThenStripped() {
+    // when
+    SocialProfile profile = profile("\u0000  지각대장  \u0000", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("지각대장");
+  }
+
+  @Test
+  @DisplayName("NUL 을 먼저 지운 뒤 20자로 자른다 (NUL 이 20자 안의 자리를 차지하지 않음)")
+  void of_nulBeforeTruncation_removedFirst() {
+    // given: NUL 5개 + 한글 21자
+    String nickname = "\u0000".repeat(5) + "가나다라마바사아자차카타파하가나다라마바사";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then: 한글 앞 20자
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마바");
+  }
+
+  @Test
+  @DisplayName("자른 앞 20자가 모두 보이지 않는 문자면 기본 닉네임 '사용자'를 쓴다")
+  void of_truncatedToInvisibleOnly_usesDefault() {
+    // given: 한글 채움 문자 20개 + 보이는 글자
+    String nickname = "\u3164".repeat(20) + "가";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
+  }
+
+  @Test
+  @DisplayName("원본은 20자를 넘어도 NUL 을 지워 20자 이하가 되면 자르지 않는다 (길이를 원본이 아니라 지운 값으로 셈)")
+  void of_shortNicknamePaddedWithNul_keptWhole() {
+    // given: "가" + NUL 20개 (원본 21자, 지운 뒤 1자)
+    String nickname = "가" + "\u0000".repeat(20);
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo("가");
+  }
+
+  @Test
+  @DisplayName("자른 끝(20번째 글자)이 전각 공백이면 지운다")
+  void of_truncationEndsWithIdeographicSpace_stripped() {
+    // given: 한글 19자 + 전각 공백 + 한글 1자 (21자)
+    String nickname = "가나다라마바사아자차카타파하가나다라마" + "\u3000" + "바";
+
+    // when
+    SocialProfile profile = profile(nickname, null);
+
+    // then: 앞 20자에서 끝의 전각 공백을 지운 19자
+    assertThat(profile.nickname()).isEqualTo("가나다라마바사아자차카타파하가나다라마");
+  }
+
+  @Test
+  @DisplayName("저장할 수 없는 문자를 지우면 보이지 않는 문자만 남는 닉네임은 기본 닉네임 '사용자'를 쓴다")
+  void of_unstorableAndInvisibleOnly_usesDefault() {
+    // when
+    SocialProfile profile = profile("\u0000\u3164", null);
+
+    // then
+    assertThat(profile.nickname()).isEqualTo(SocialProfile.DEFAULT_NICKNAME);
   }
 }
