@@ -11,7 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.ontime.TestcontainersConfiguration;
-import com.ontime.global.auth.LoginUserArgumentResolver;
+import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.group.repository.GroupMemberRepository;
 import com.ontime.group.repository.InviteCodeRepository;
 import com.ontime.group.repository.MeetingGroupRepository;
@@ -42,6 +42,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -57,7 +58,6 @@ class MeetingControllerTest {
 
   private static final String GROUPS = "/api/v1/meeting-groups";
   private static final String MEETINGS = "/api/v1/meetings";
-  private static final String USER_HEADER = LoginUserArgumentResolver.USER_ID_HEADER;
 
   // 서버 시각 2026-11-25 12:00 KST. 초대 코드는 2026-12-02T03:00:00Z 에 만료되므로 약속을 그 전으로 잡는다.
   private static final Instant NOW = MutableClockConfig.NOW;
@@ -66,6 +66,7 @@ class MeetingControllerTest {
   private static final Instant MEETING_AT = Instant.parse("2026-11-28T10:00:00Z");
 
   @Autowired private MockMvc mockMvc;
+  @Autowired private JwtProvider jwtProvider;
   @Autowired private ObjectMapper objectMapper;
   @Autowired private MutableClock clock;
   @Autowired private UserRepository userRepository;
@@ -102,6 +103,11 @@ class MeetingControllerTest {
 
   // ---- 헬퍼 ----
 
+  /** 지금 서버 시각으로 발급한 액세스 토큰의 Authorization 헤더 값. */
+  private String bearer(Long userId) {
+    return "Bearer " + jwtProvider.issue(userId).token();
+  }
+
   private Long createGroup(Long userId) throws Exception {
     Map<String, Object> body =
         Map.ofEntries(
@@ -120,7 +126,7 @@ class MeetingControllerTest {
         mockMvc
             .perform(
                 post(GROUPS)
-                    .header(USER_HEADER, userId.toString())
+                    .header(HttpHeaders.AUTHORIZATION, bearer(userId))
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(objectMapper.writeValueAsString(body)))
             .andExpect(status().isCreated())
@@ -139,7 +145,7 @@ class MeetingControllerTest {
         mockMvc
             .perform(
                 post(GROUPS + "/" + groupId + "/invite-codes")
-                    .header(USER_HEADER, groupOwnerId.toString()))
+                    .header(HttpHeaders.AUTHORIZATION, bearer(groupOwnerId)))
             .andExpect(status().isCreated())
             .andReturn()
             .getResponse()
@@ -151,7 +157,7 @@ class MeetingControllerTest {
     mockMvc
         .perform(
             post(GROUPS + "/members")
-                .header(USER_HEADER, userId.toString())
+                .header(HttpHeaders.AUTHORIZATION, bearer(userId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(Map.of("inviteCode", code))))
         .andExpect(status().isCreated());
@@ -160,17 +166,17 @@ class MeetingControllerTest {
   private void leave(Long userId) throws Exception {
     mockMvc
         .perform(
-            delete(GROUPS + "/" + groupId + "/members/me").header(USER_HEADER, userId.toString()))
+            delete(GROUPS + "/" + groupId + "/members/me").header(HttpHeaders.AUTHORIZATION, bearer(userId)))
         .andExpect(status().isNoContent());
   }
 
   private ResultActions list(Long userId, Long groupId, String query) throws Exception {
     return mockMvc.perform(
-        get(GROUPS + "/" + groupId + "/meetings" + query).header(USER_HEADER, userId.toString()));
+        get(GROUPS + "/" + groupId + "/meetings" + query).header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   private ResultActions detail(Long userId, Long meetingId) throws Exception {
-    return mockMvc.perform(get(MEETINGS + "/" + meetingId).header(USER_HEADER, userId.toString()));
+    return mockMvc.perform(get(MEETINGS + "/" + meetingId).header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   /** 그룹의 첫 회차 id. 일회성 그룹은 생성할 때 회차가 하나 생긴다. */
@@ -293,7 +299,7 @@ class MeetingControllerTest {
     // given
     Long meetingId = meetingIdOf(groupId);
     mockMvc
-        .perform(delete(GROUPS + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(GROUPS + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
 
     // when
@@ -484,7 +490,7 @@ class MeetingControllerTest {
     ResultActions result =
         mockMvc.perform(
             delete(GROUPS + "/" + groupId + "/members/me")
-                .header(USER_HEADER, ownerId.toString()));
+                .header(HttpHeaders.AUTHORIZATION, bearer(ownerId)));
 
     // then
     result
@@ -641,7 +647,7 @@ class MeetingControllerTest {
   void list_deletedGroup_notFound() throws Exception {
     // given
     mockMvc
-        .perform(delete(GROUPS + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(GROUPS + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
 
     // when
@@ -713,7 +719,7 @@ class MeetingControllerTest {
 
   private ResultActions depart(Long userId, Long meetingId) throws Exception {
     return mockMvc.perform(
-        post(MEETINGS + "/" + meetingId + "/depart").header(USER_HEADER, userId.toString()));
+        post(MEETINGS + "/" + meetingId + "/depart").header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   /** DB에 저장된 참석 행의 상태와 출발 시각. API 응답이 아니라 실제 커밋 결과를 본다. */
@@ -895,7 +901,7 @@ class MeetingControllerTest {
     // given
     Long meetingId = meetingIdOf(groupId);
     mockMvc
-        .perform(delete(GROUPS + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(GROUPS + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
     clock.setInstant(Instant.parse("2026-11-28T09:30:00Z"));
 
@@ -954,7 +960,7 @@ class MeetingControllerTest {
   private ResultActions arrive(Long userId, Long meetingId, Object body) throws Exception {
     return mockMvc.perform(
         post(MEETINGS + "/" + meetingId + "/arrive")
-            .header(USER_HEADER, userId.toString())
+            .header(HttpHeaders.AUTHORIZATION, bearer(userId))
             .contentType(MediaType.APPLICATION_JSON)
             .content(objectMapper.writeValueAsString(body)));
   }
@@ -1215,7 +1221,7 @@ class MeetingControllerTest {
     // given
     Long meetingId = meetingIdOf(groupId);
     mockMvc
-        .perform(delete(GROUPS + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(GROUPS + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
     clock.setInstant(IN_TIME);
 
@@ -1282,7 +1288,7 @@ class MeetingControllerTest {
     mockMvc
         .perform(
             post(MEETINGS + "/" + meetingId + "/arrive")
-                .header(USER_HEADER, ownerId.toString())
+                .header(HttpHeaders.AUTHORIZATION, bearer(ownerId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
         .andExpect(status().isBadRequest())

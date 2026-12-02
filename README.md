@@ -254,7 +254,12 @@ erDiagram
 
 ## API 명세
 
-- 인증: Phase 4 전까지 `X-User-Id` 헤더로 사용자를 식별합니다. 없거나 존재하지 않으면 `401 UNAUTHORIZED`. (JWT 교체는 Phase 4 다음 이슈들에서)
+- 인증: `Authorization: Bearer {액세스 토큰}` 헤더로 사용자를 식별합니다. 아래 열린 경로를 뺀 모든 `/api/**` 는 토큰이 있어야 합니다.
+  - 토큰 없음, `Bearer` 가 아닌 방식, 빈 토큰, 위조, 형식 오류, 만료(정각부터), 토큰의 사용자가 없음 → `401 UNAUTHORIZED` (`{ "code": "UNAUTHORIZED", "message": "로그인이 필요해요." }`)
+  - 열린 경로: `/api/v1/auth/**`(토큰 교환·재발급·로그아웃), `/api/v1/health`, Swagger. 이 경로에는 만료되거나 틀린 토큰이 같이 와도 무시하고 통과합니다(재발급 요청에 만료 토큰이 실려도 막히지 않음).
+  - 보안 필터(`JwtAuthenticationFilter`)가 토큰을 검증하고, 컨트롤러는 `@LoginUser Long userId` 로 사용자 id를 받습니다. API 에 `@LoginUser` 를 빠뜨려도 토큰 없이 열리지 않습니다.
+  - 토큰 없이 없는 API 경로를 부르면 `401` 입니다. 토큰이 있으면 `404` 입니다. `/api/**` 가 아닌 경로는 인증이 없으면 `403` 입니다(Spring 기본 로그인 페이지로 리다이렉트하지 않음).
+  - CORS preflight(`OPTIONS`)는 토큰 없이 통과합니다.
 - 에러 응답은 항상 `{ "code": "...", "message": "..." }` 입니다.
 - 요청 값 검증에 실패하면 `400 VALIDATION_FAILED` 입니다.
 
@@ -270,7 +275,7 @@ REST API가 아니라 브라우저가 이동하는 흐름입니다. Spring Secur
 | 실패 | → `{app.frontend-url}/oauth/callback?error=login_failed` | 동의 거부, `state` 불일치, 식별자 없음, 가입 중 서버 오류 등. 원인은 서버 로그에만 남깁니다(서버 오류는 WARN과 스택) |
 
 - 제공자에서 받은 access/refresh token은 사용자 정보 조회에만 쓰고 서버에 저장하지 않습니다. 로그인 뒤 제공자 API를 부르지 않기 때문입니다.
-- `oauth2Login` 을 켜도 인증 진입점은 그 전과 같은 `403` 입니다. Spring 기본 로그인 페이지(`/login`)로 리다이렉트하지 않습니다.
+- `oauth2Login` 을 켜도 Spring 기본 로그인 페이지(`/login`)로 리다이렉트하지 않습니다. 인증이 없으면 `/api/**` 는 `401` JSON, 그 밖의 경로는 `403` 입니다.
 - 인가 요청(`state`)은 Spring 기본 저장소인 HTTP 세션에 잠깐 보관합니다. 인스턴스를 여러 대 띄우면 sticky session이나 공유 저장소가 필요합니다(Phase 7).
 - 설정: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` 환경 변수. 제공자 콘솔의 리다이렉트 URI는 `{서버 주소}/login/oauth2/code/{google|kakao}` 입니다.
 

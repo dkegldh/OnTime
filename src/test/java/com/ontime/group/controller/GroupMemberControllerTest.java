@@ -12,7 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.ontime.TestcontainersConfiguration;
-import com.ontime.global.auth.LoginUserArgumentResolver;
+import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.group.domain.GroupRole;
 import com.ontime.group.repository.GroupMemberRepository;
 import com.ontime.group.repository.InviteCodeRepository;
@@ -33,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -46,13 +47,13 @@ import tools.jackson.databind.ObjectMapper;
 class GroupMemberControllerTest {
 
   private static final String BASE = "/api/v1/meeting-groups";
-  private static final String USER_HEADER = LoginUserArgumentResolver.USER_ID_HEADER;
 
   // 서버 시각 2026-11-25 12:00 KST. 이때 발급한 코드는 2026-12-02T03:00:00Z 에 만료된다.
   private static final Instant NOW = MutableClockConfig.NOW;
   private static final Instant EXPIRES_AT = Instant.parse("2026-12-02T03:00:00Z");
 
   @Autowired private MockMvc mockMvc;
+  @Autowired private JwtProvider jwtProvider;
   @Autowired private ObjectMapper objectMapper;
   @Autowired private MutableClock clock;
   @Autowired private UserRepository userRepository;
@@ -87,6 +88,11 @@ class GroupMemberControllerTest {
 
   // ---- 헬퍼 ----
 
+  /** 지금 서버 시각으로 발급한 액세스 토큰의 Authorization 헤더 값. */
+  private String bearer(Long userId) {
+    return "Bearer " + jwtProvider.issue(userId).token();
+  }
+
   private Long createGroup(Long userId) throws Exception {
     Map<String, Object> body =
         Map.ofEntries(
@@ -105,7 +111,7 @@ class GroupMemberControllerTest {
         mockMvc
             .perform(
                 post(BASE)
-                    .header(USER_HEADER, userId.toString())
+                    .header(HttpHeaders.AUTHORIZATION, bearer(userId))
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(objectMapper.writeValueAsString(body)))
             .andExpect(status().isCreated())
@@ -117,7 +123,7 @@ class GroupMemberControllerTest {
 
   private ResultActions issue(Long userId, Long groupId) throws Exception {
     return mockMvc.perform(
-        post(BASE + "/" + groupId + "/invite-codes").header(USER_HEADER, userId.toString()));
+        post(BASE + "/" + groupId + "/invite-codes").header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   private String issueCode(Long userId, Long groupId) throws Exception {
@@ -133,19 +139,19 @@ class GroupMemberControllerTest {
   private ResultActions join(Long userId, String code) throws Exception {
     return mockMvc.perform(
         post(BASE + "/members")
-            .header(USER_HEADER, userId.toString())
+            .header(HttpHeaders.AUTHORIZATION, bearer(userId))
             .contentType(MediaType.APPLICATION_JSON)
             .content(objectMapper.writeValueAsString(Map.of("inviteCode", code))));
   }
 
   private ResultActions leave(Long userId, Long groupId) throws Exception {
     return mockMvc.perform(
-        delete(BASE + "/" + groupId + "/members/me").header(USER_HEADER, userId.toString()));
+        delete(BASE + "/" + groupId + "/members/me").header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   private ResultActions listMembers(Long userId, Long groupId, String query) throws Exception {
     return mockMvc.perform(
-        get(BASE + "/" + groupId + "/members" + query).header(USER_HEADER, userId.toString()));
+        get(BASE + "/" + groupId + "/members" + query).header(HttpHeaders.AUTHORIZATION, bearer(userId)));
   }
 
   private Long memberCount(Long groupId) {
@@ -212,7 +218,7 @@ class GroupMemberControllerTest {
   void issue_deletedGroup_notFound() throws Exception {
     // given
     mockMvc
-        .perform(delete(BASE + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(BASE + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
 
     // when
@@ -258,7 +264,7 @@ class GroupMemberControllerTest {
     String ownerCode = issueCode(ownerId, groupId);
     join(guestId, ownerCode).andExpect(status().isCreated());
     mockMvc
-        .perform(delete(BASE + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(BASE + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
 
     // when
@@ -331,7 +337,7 @@ class GroupMemberControllerTest {
     // given
     String code = issueCode(ownerId, groupId);
     mockMvc
-        .perform(delete(BASE + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(BASE + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
 
     // when
@@ -421,7 +427,7 @@ class GroupMemberControllerTest {
     result.andExpect(status().isNoContent());
     assertThat(isMember(guestId, groupId)).isFalse();
     mockMvc
-        .perform(get(BASE).header(USER_HEADER, guestId.toString()))
+        .perform(get(BASE).header(HttpHeaders.AUTHORIZATION, bearer(guestId)))
         .andExpect(jsonPath("$.items", hasSize(0)));
     join(guestId, code).andExpect(status().isCreated());
   }
@@ -458,7 +464,7 @@ class GroupMemberControllerTest {
     String code = issueCode(ownerId, groupId);
     join(guestId, code).andExpect(status().isCreated());
     mockMvc
-        .perform(delete(BASE + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(BASE + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
 
     // when
@@ -572,7 +578,7 @@ class GroupMemberControllerTest {
   void listMembers_deletedGroup_notFound() throws Exception {
     // given
     mockMvc
-        .perform(delete(BASE + "/" + groupId).header(USER_HEADER, ownerId.toString()))
+        .perform(delete(BASE + "/" + groupId).header(HttpHeaders.AUTHORIZATION, bearer(ownerId)))
         .andExpect(status().isNoContent());
 
     // when
