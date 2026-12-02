@@ -44,7 +44,7 @@
 목표: OAuth2, JWT, Redis
 - [x] 구글, 카카오 OAuth2 로그인
 - [x] JWT 발급/재발급, 리프레시 토큰 Redis 저장, 로그아웃
-- [ ] `@LoginUser` 를 JWT 기반으로 교체, `X-User-Id` 와 개발용 사용자 API 제거
+- [x] `@LoginUser` 를 JWT 기반으로 교체, `X-User-Id` 와 개발용 사용자 API 제거
 - [ ] `GET /me`, `PATCH /me` (닉네임 변경: 첫 로그인(`newUser=true`) 뒤 닉네임 설정 화면에서 사용)
 
 완료 조건: 소셜 로그인 후 받은 토큰으로 Phase 1~3 기능을 그대로 쓸 수 있다.
