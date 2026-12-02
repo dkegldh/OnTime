@@ -36,6 +36,9 @@ class UserServiceTest {
   @Test
   @DisplayName("내 정보 조회에서 사용자가 없으면 UNAUTHORIZED로 거절한다")
   void getMe_missingUser_throwsUnauthorized() {
+    // given: @BeforeEach 에서 MISSING_USER_ID 조회가 빈 결과
+
+    // when & then
     assertThatThrownBy(() -> userService.getMe(MISSING_USER_ID))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
@@ -45,7 +48,7 @@ class UserServiceTest {
   @Test
   @DisplayName("닉네임 변경에서 사용자가 없으면 UNAUTHORIZED로 거절한다")
   void changeNickname_missingUser_throwsUnauthorized() {
-    // given
+    // given: @BeforeEach 에서 MISSING_USER_ID 조회가 빈 결과
     ChangeNicknameRequest request = new ChangeNicknameRequest("지각대장");
 
     // when & then
