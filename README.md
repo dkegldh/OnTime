@@ -129,14 +129,14 @@ erDiagram
     fine_ledger {
         BIGINT id PK
         BIGINT group_id FK
-        BIGINT meeting_id FK "CHARGE면 필수"
-        BIGINT attendance_id FK "CHARGE면 필수"
+        BIGINT meeting_id FK "CHARGE면 필수, WAIVE는 CHARGE에서 복사"
+        BIGINT attendance_id FK "CHARGE면 필수, WAIVE는 CHARGE에서 복사"
         BIGINT user_id FK
         VARCHAR type "CHARGE | WAIVE | PAYMENT"
         VARCHAR reason "LATE | ABSENT, CHARGE일 때만"
-        BIGINT amount "원, 0 이상 (TEXT 그룹은 0)"
-        BIGINT ref_ledger_id FK "WAIVE가 면제하는 행 (Phase 5)"
-        TIMESTAMPTZ created_at "부과를 판정한 서버 시각"
+        BIGINT amount "원, 0 이상 (TEXT 그룹은 0, PAYMENT는 1 이상)"
+        BIGINT ref_ledger_id FK "WAIVE가 면제하는 CHARGE, WAIVE일 때만"
+        TIMESTAMPTZ created_at "부과·면제·납부를 기록한 서버 시각"
     }
     excuse_requests {
         BIGINT id PK
@@ -263,8 +263,8 @@ erDiagram
 - 벌금 원장입니다. **append-only**: 한 번 기록한 행은 바꾸거나 지우지 않습니다.
   - 엔티티에 상태 변경 메서드가 없고, 모든 컬럼이 `updatable = false` 이며 `@Immutable` 이라 필드를 바꿔도 UPDATE가 나가지 않습니다.
   - repository는 `JpaRepository` 대신 `Repository` 를 상속해 저장과 조회만 엽니다(삭제 메서드 없음).
-  - 면제는 원래 행을 고치지 않고 `type = WAIVE`, `ref_ledger_id = 원래 행` 인 행을 추가합니다(Phase 5).
-  - 잔액은 저장하지 않고 계산합니다: `CHARGE 합 − WAIVE 합 − PAYMENT 합`.
+  - 면제는 원래 행을 고치지 않고 `type = WAIVE`, `ref_ledger_id = 원래 행` 인 행을 추가합니다.
+  - 잔액은 저장하지 않고 계산합니다: `CHARGE 합 − WAIVE 합 − PAYMENT 합` (그룹 안에서 사용자별).
 - 지각/결석 CHARGE
   - 결과가 **확정될 때 참석 행당 한 번만** 부과합니다. `LATE_ARRIVED` 는 사유 `LATE`, 지각비 1배(`fine_amount`). `ABSENT` 는 사유 `ABSENT`, 지각비 2배(`fine_amount × 2`). 금액은 회차 스냅샷 기준입니다.
   - `LATE`(아직 도착 전), `ARRIVED`, `EXCUSED` 는 부과하지 않습니다. `LATE` 동안 부과하지 않으므로 나중에 원장을 보정할 일이 없습니다.
@@ -277,9 +277,21 @@ erDiagram
   - 애플리케이션: 이미 CHARGE가 있는 참석 행을 거릅니다.
   - DB: 부분 유니크 인덱스 `uk_fine_ledger_charge_attendance` = `(attendance_id) WHERE type = 'CHARGE'`. 검사와 저장 사이의 경합으로 겹치면 나중 저장이 거절되고 그 회차 트랜잭션이 롤백됩니다.
   - 이 인덱스는 `src/main/resources/db/after-hibernate-ddl.sql` 에서 만듭니다. JPA `@Index(unique = true)` 는 UNIQUE 제약으로 만들어져 `WHERE` 를 붙일 수 없기 때문입니다. `spring.jpa.defer-datasource-initialization: true` 로 Hibernate DDL 뒤에 실행되고(`spring.sql.init.mode: always`), 스크립트가 실패하면 애플리케이션이 뜨지 않습니다. Flyway 전환 때 마이그레이션으로 옮깁니다.
+- 면제(WAIVE)와 납부(PAYMENT)
+  - **방장만** 기록합니다. 멤버는 요약·내역 조회만 합니다. 그룹을 나간 사용자도 잔액이 남아 있으면 기록할 수 있습니다.
+  - 면제: 이미 부과된 CHARGE를 방장이 사후에 취소하는 기록입니다(GPS 오류, 당일 사고 등). 미리 알리는 경우는 빠지기(`excuse_requests`)라 부과 자체가 없습니다.
+    - 대상은 같은 그룹의 CHARGE 하나이고, 그 **금액 전액**을 면제합니다(부분 면제 없음). 회차·참석 행·사용자는 CHARGE에서 복사하고 사유는 비워 둡니다. 벌칙(TEXT) 회차의 CHARGE(금액 0)도 면제할 수 있습니다.
+    - CHARGE 당 면제는 한 번입니다. 애플리케이션 검사와 부분 유니크 인덱스 `uk_fine_ledger_waive_ref` = `(ref_ledger_id) WHERE type = 'WAIVE'` 로 이중 방어합니다.
+    - **면제된 CHARGE는 요약의 횟수(`lateCount`, `absentCount`, `penaltyCount`)에서 뺍니다.** 금액은 `chargedAmount` 에 그대로 두고 `waivedAmount` 로 빼므로 잔액 계산은 같습니다. 원장 내역에는 CHARGE와 WAIVE가 둘 다 남습니다.
+  - 납부: 실제 결제(PG)가 아니라 **방장이 받은 돈을 적는 기록**입니다. 돈은 계좌이체 등 서비스 밖에서 오갑니다. 특정 CHARGE에 묶지 않고 사용자 잔액에서 뺍니다(회차·참석 행·원래 행 없음).
+  - **잔액은 항상 0 이상**입니다. 납부는 1원부터 현재 잔액까지만 기록할 수 있고(`PAYMENT_EXCEEDS_BALANCE`), 면제 금액이 현재 잔액보다 크면(이미 납부 기록이 있어 잔액이 모자람) 면제를 거절합니다(`WAIVE_EXCEEDS_BALANCE`). 돌려줄 돈은 서비스 밖에서 처리합니다.
+  - 동시성: 잔액 검사와 저장 사이에 같은 사용자의 다른 기록이 끼어들면 둘 다 검사를 통과해 잔액이 음수가 될 수 있습니다. 원장은 append-only 라 행 버전(`@Version`)으로 막을 수 없으므로, 면제·납부는 그룹 행을 `SELECT ... FOR UPDATE` 로 잠가 같은 그룹의 기록을 하나씩 진행합니다. 나중 요청은 앞 요청의 커밋을 기다렸다가 바뀐 잔액으로 판정합니다. 스케줄러의 부과는 잔액을 늘리기만 하므로 잠그지 않습니다.
+  - 잘못 기록한 면제·납부를 되돌리는 기능은 없습니다(범위 밖).
 - CHECK
   - `chk_fine_ledger_amount`: `amount >= 0`
   - `chk_fine_ledger_charge`: CHARGE면 `reason`, `meeting_id`, `attendance_id` 가 모두 있고, CHARGE가 아니면 `reason` 이 없습니다. (`attendance_id` 가 NULL인 CHARGE로 유니크 인덱스를 피하는 것도 막음)
+  - `chk_fine_ledger_ref`: WAIVE면 `ref_ledger_id` 가 있고, WAIVE가 아니면 없습니다.
+  - `chk_fine_ledger_payment_amount`: PAYMENT면 `amount > 0`
   - `type`, `reason` 값 목록 (enum)
 - 통합 테스트는 원장 행을 repository로 지우지 않고 `DatabaseCleaner`(테스트 전용)로 전체 테이블을 `TRUNCATE ... CASCADE` 합니다.
 
@@ -773,15 +785,17 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/meeting-groups/{groupId}/fine-summary` | 사용자별 벌금 요약 | `200` |
 | `GET` | `/api/v1/meeting-groups/{groupId}/fine-ledger?cursor=&size=&userId=` | 원장 내역 (id 내림차순 = 최신순) | `200` |
+| `POST` | `/api/v1/meeting-groups/{groupId}/fine-ledger/{ledgerId}/waive` | CHARGE 전액 면제 (방장만) | `201` (추가된 원장 행) |
+| `POST` | `/api/v1/meeting-groups/{groupId}/fine-ledger/payments` | 납부 기록 (방장만) | `201` (추가된 원장 행) |
 
 #### 요약 응답
 
 - `fineType`, `penaltyText` 는 그룹의 현재 규칙입니다.
 - `members` 는 현재 멤버 전원(원장 기록이 없으면 모든 값 0, 참여 순)과, 그 뒤에 원장 기록이 남은 나간 사용자(`currentMember: false`, userId 순)입니다. 요약 합계가 원장 내역과 맞도록 나간 사용자도 넣습니다. 페이지네이션하지 않습니다(그룹 인원이 적음).
-- `lateCount`, `absentCount` 는 사유가 `LATE`, `ABSENT` 인 CHARGE 수입니다.
+- `lateCount`, `absentCount` 는 사유가 `LATE`, `ABSENT` 인 CHARGE 수입니다. 면제된 CHARGE는 세지 않습니다.
 - `chargedAmount`, `waivedAmount`, `paidAmount` 는 CHARGE, WAIVE, PAYMENT 금액 합이고, `balance = chargedAmount − waivedAmount − paidAmount` 입니다(저장하지 않고 계산).
-- `penaltyCount` 는 벌칙(TEXT) 회차의 CHARGE를 지각 1회, 결석 2회로 환산한 횟수입니다. TEXT 여부는 그룹의 현재 값이 아니라 **회차에 복사된 규칙**으로 봅니다. MONEY 회차의 CHARGE는 세지 않습니다.
-- 면제(WAIVE)가 횟수(`lateCount`, `absentCount`, `penaltyCount`)를 줄이는지는 Phase 5 "벌금 면제"에서 정합니다. 지금은 금액만 뺍니다.
+- `penaltyCount` 는 벌칙(TEXT) 회차의 CHARGE를 지각 1회, 결석 2회로 환산한 횟수입니다. TEXT 여부는 그룹의 현재 값이 아니라 **회차에 복사된 규칙**으로 봅니다. MONEY 회차의 CHARGE와 면제된 CHARGE는 세지 않습니다.
+- 면제는 횟수와 금액을 모두 줄입니다. 금액은 `chargedAmount` 에 남고 `waivedAmount` 로 빠집니다.
 
 ```json
 {
@@ -834,6 +848,41 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 
 | 코드 | 상태 | 언제 |
 | --- | --- | --- |
-| `GROUP_NOT_FOUND` | 404 | 요약/내역: 없거나 삭제된 그룹 |
-| `NOT_GROUP_MEMBER` | 403 | 요약/내역: 그룹 멤버가 아님 (나간 멤버 포함) |
-| `VALIDATION_FAILED` | 400 | 내역: `size` 가 1~50 밖 |
+| `GROUP_NOT_FOUND` | 404 | 모두: 없거나 삭제된 그룹 |
+| `NOT_GROUP_MEMBER` | 403 | 모두: 그룹 멤버가 아님 (나간 멤버 포함) |
+| `OWNER_ONLY` | 403 | 면제/납부: 방장이 아닌 일반 멤버 (자기 벌금이어도) |
+| `FINE_LEDGER_NOT_FOUND` | 404 | 면제: 없는 원장 행, 다른 그룹의 원장 행 |
+| `INVALID_STATE` | 409 | 면제: 대상이 CHARGE가 아님(WAIVE, PAYMENT) |
+| `ALREADY_WAIVED` | 409 | 면제: 이미 면제된 CHARGE (동시 요청 포함) |
+| `WAIVE_EXCEEDS_BALANCE` | 409 | 면제: 면제 금액이 그 사용자의 현재 잔액보다 큼(이미 납부 기록이 있음) |
+| `PAYMENT_EXCEEDS_BALANCE` | 409 | 납부: 금액이 그 사용자의 현재 잔액보다 큼 (원장 기록이 없거나 벌칙 그룹이라 잔액 0인 경우 포함) |
+| `VALIDATION_FAILED` | 400 | 내역: `size` 가 1~50 밖. 납부: `userId` 없음, `amount` 없음 또는 1 미만 |
+
+면제·납부의 검사 순서: `GROUP_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` → `FINE_LEDGER_NOT_FOUND` → `INVALID_STATE` → `ALREADY_WAIVED` → 잔액. 거절된 요청은 원장에 아무것도 남기지 않습니다.
+
+#### 면제
+
+요청 본문은 없습니다. 응답은 추가된 WAIVE 행입니다(원장 내역 항목과 같은 형식). `refLedgerId` 는 면제한 CHARGE, `meetingId`/`meetingAt` 은 그 CHARGE의 회차입니다.
+
+```json
+{
+  "id": 25,
+  "type": "WAIVE",
+  "reason": null,
+  "amount": 6000,
+  "userId": 11,
+  "nickname": "손님",
+  "meetingId": 7,
+  "meetingAt": "2026-12-04T10:00:00Z",
+  "refLedgerId": 21,
+  "createdAt": "2026-12-05T03:00:00Z"
+}
+```
+
+#### 납부 기록
+
+`amount` 는 원 단위 정수이고 1부터 그 사용자의 현재 잔액까지입니다. 일부 납부도 됩니다. 응답은 추가된 PAYMENT 행입니다(`reason`, `meetingId`, `meetingAt`, `refLedgerId` 는 `null`).
+
+```json
+{ "userId": 11, "amount": 5000 }
+```
