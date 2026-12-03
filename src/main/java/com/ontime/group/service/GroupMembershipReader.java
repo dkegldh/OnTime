@@ -29,4 +29,17 @@ public class GroupMembershipReader {
         .findByGroupIdAndUserId(groupId, userId)
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_GROUP_MEMBER));
   }
+
+  /**
+   * {@link #getMembership} 과 같지만, 그룹 행을 먼저 {@code SELECT ... FOR UPDATE} 로 잠근다. 잠금은 호출한 서비스의
+   * 트랜잭션이 끝날 때 풀린다. 같은 그룹의 벌금 면제·납부를 하나씩 진행할 때 쓴다.
+   */
+  public GroupMember getMembershipLockingGroup(Long userId, Long groupId) {
+    meetingGroupRepository
+        .findByIdForUpdate(groupId)
+        .orElseThrow(() -> new BusinessException(ErrorCode.GROUP_NOT_FOUND));
+    return groupMemberRepository
+        .findByGroupIdAndUserId(groupId, userId)
+        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_GROUP_MEMBER));
+  }
 }
