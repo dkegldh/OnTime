@@ -21,6 +21,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class ExcuseRequestTest {
@@ -103,17 +105,36 @@ class ExcuseRequestTest {
   }
 
   @Test
-  @DisplayName("사유는 앞뒤 공백을 지워 저장하고, 공백뿐이거나 없으면 null이다")
-  void request_reason_strippedAndBlankBecomesNull() {
+  @DisplayName("사유는 앞뒤 공백을 지워 저장한다 (가운데 공백은 그대로)")
+  void request_paddedReason_stripped() {
     // when
-    ExcuseRequest padded = ExcuseRequest.request(readyAttendance(), "  출장 가요  ", BEFORE);
-    ExcuseRequest blank = ExcuseRequest.request(readyAttendance(), " \t ", BEFORE);
-    ExcuseRequest missing = ExcuseRequest.request(readyAttendance(), null, BEFORE);
+    ExcuseRequest request = ExcuseRequest.request(readyAttendance(), "  출장 가요  ", BEFORE);
 
     // then
-    assertThat(padded.getReason()).isEqualTo("출장 가요");
-    assertThat(blank.getReason()).isNull();
-    assertThat(missing.getReason()).isNull();
+    assertThat(request.getReason()).isEqualTo("출장 가요");
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", " \t "})
+  @DisplayName("사유가 없거나 비었거나 공백뿐이면 null로 저장한다")
+  void request_blankReason_storedAsNull(String reason) {
+    // when
+    ExcuseRequest request = ExcuseRequest.request(readyAttendance(), reason, BEFORE);
+
+    // then
+    assertThat(request.getReason()).isNull();
+  }
+
+  @Test
+  @DisplayName("READY가 아닌 참석 행이 마감 정각에 신청하면 마감보다 상태를 먼저 보고 INVALID_STATE로 거절된다")
+  void request_notReadyAtDeadline_rejectedWithInvalidStateFirst() {
+    // given
+    Attendance attendance = readyAttendance();
+    ReflectionTestUtils.setField(attendance, "status", AttendanceStatus.MOVING);
+
+    // when & then
+    assertRejected(() -> ExcuseRequest.request(attendance, null, DEADLINE), ErrorCode.INVALID_STATE);
   }
 
   // ---- 승인 ----
@@ -183,6 +204,21 @@ class ExcuseRequestTest {
     assertThat(request.getStatus()).isEqualTo(ExcuseRequestStatus.REJECTED);
     assertThat(request.getDecidedAt()).isEqualTo(BEFORE);
     assertThat(request.getAttendance().getStatus()).isEqualTo(AttendanceStatus.READY);
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("decisions")
+  @DisplayName("이미 처리된 신청을 마감 정각에 승인·거절·취소하면 마감보다 상태를 먼저 보고 INVALID_STATE로 거절된다")
+  void decide_alreadyDecidedAtDeadline_rejectedWithInvalidStateFirst(
+      String name, BiConsumer<ExcuseRequest, Instant> decision) {
+    // given
+    ExcuseRequest request = pending();
+    request.reject(BEFORE);
+
+    // when & then
+    assertRejected(() -> decision.accept(request, DEADLINE), ErrorCode.INVALID_STATE);
+    assertThat(request.getStatus()).isEqualTo(ExcuseRequestStatus.REJECTED);
+    assertThat(request.getDecidedAt()).isEqualTo(BEFORE);
   }
 
   @Test

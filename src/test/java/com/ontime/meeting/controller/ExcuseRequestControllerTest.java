@@ -32,6 +32,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -307,15 +309,52 @@ class ExcuseRequestControllerTest {
   }
 
   @Test
-  @DisplayName("사유가 100자를 넘으면 400 VALIDATION_FAILED이고 저장되지 않는다 (100자는 허용)")
-  void request_reasonOver100_badRequest() throws Exception {
+  @DisplayName("사유가 100자면 201로 저장된다")
+  void request_reason100_created() throws Exception {
     // when
-    ResultActions tooLong = request(guestId, meetingId, Map.of("reason", "가".repeat(101)));
+    ResultActions result = request(guestId, meetingId, Map.of("reason", "가".repeat(100)));
 
     // then
-    tooLong.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    result.andExpect(status().isCreated()).andExpect(jsonPath("$.reason").value("가".repeat(100)));
+  }
+
+  @Test
+  @DisplayName("사유가 101자면 400 VALIDATION_FAILED이고 저장되지 않는다")
+  void request_reason101_badRequest() throws Exception {
+    // when
+    ResultActions result = request(guestId, meetingId, Map.of("reason", "가".repeat(101)));
+
+    // then
+    result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     assertThat(requestCount()).isZero();
-    request(guestId, meetingId, Map.of("reason", "가".repeat(100))).andExpect(status().isCreated());
+  }
+
+  @Test
+  @DisplayName("사유 길이는 보낸 값 그대로 센다: 앞뒤 공백을 붙여 101자를 넘으면 지운 뒤 100자여도 400이다")
+  void request_reason100WithPadding_badRequest() throws Exception {
+    // when
+    ResultActions result = request(guestId, meetingId, Map.of("reason", " " + "가".repeat(100) + " "));
+
+    // then
+    result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    assertThat(requestCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("PENDING 신청이 있어도 마감 정각에 다시 신청하면 중복보다 마감을 먼저 보고 409 EXCUSE_DEADLINE_PASSED다")
+  void request_pendingExistsAtDeadline_deadlinePassedFirst() throws Exception {
+    // given
+    requestOk(guestId, meetingId);
+    mutableClock.setInstant(DEADLINE);
+
+    // when
+    ResultActions result = request(guestId, meetingId, null);
+
+    // then
+    result
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("EXCUSE_DEADLINE_PASSED"));
+    assertThat(requestCount()).isEqualTo(1);
   }
 
   @Test
@@ -476,6 +515,36 @@ class ExcuseRequestControllerTest {
     // then
     result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWNER_ONLY"));
     assertPendingAndReady(requestId);
+  }
+
+  @Test
+  @DisplayName("일반 멤버가 마감 정각에 승인하면 마감보다 권한을 먼저 보고 403 OWNER_ONLY다")
+  void approve_memberAtDeadline_ownerOnlyFirst() throws Exception {
+    // given
+    Long requestId = requestOk(guestId, meetingId);
+    mutableClock.setInstant(DEADLINE);
+
+    // when
+    ResultActions result = approve(guestId, requestId);
+
+    // then
+    result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWNER_ONLY"));
+    assertPendingAndReady(requestId);
+  }
+
+  @Test
+  @DisplayName("일반 멤버가 취소된 신청을 승인하면 상태보다 권한을 먼저 보고 403 OWNER_ONLY다")
+  void approve_memberOnCanceled_ownerOnlyFirst() throws Exception {
+    // given
+    Long requestId = requestOk(guestId, meetingId);
+    cancel(guestId, meetingId).andExpect(status().isNoContent());
+
+    // when
+    ResultActions result = approve(guestId, requestId);
+
+    // then
+    result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWNER_ONLY"));
+    assertThat(storedStatusOf(requestId)).isEqualTo("CANCELED");
   }
 
   @Test
@@ -711,6 +780,31 @@ class ExcuseRequestControllerTest {
   }
 
   @Test
+  @DisplayName("EXPIRED 필터는 마감이 지난 회차의 처리된 신청을, PENDING 필터는 마감 전 회차의 처리된 신청을 섞지 않는다")
+  void list_pendingAndExpiredFilters_excludeDecidedRequests() throws Exception {
+    // given: 두 회차 모두에 거절된 신청 하나와 다시 낸 PENDING 신청 하나
+    Long laterMeetingId = addMeeting(LATER_MEETING_AT);
+    Long thirdId = userRepository.save(User.create("셋째")).getId();
+    join(thirdId, issueCode(ownerId, groupId));
+    reject(ownerId, requestOk(thirdId, meetingId)).andExpect(status().isOk());
+    Long earlyPending = requestOk(thirdId, meetingId);
+    reject(ownerId, requestOk(thirdId, laterMeetingId)).andExpect(status().isOk());
+    Long laterPending = requestOk(thirdId, laterMeetingId);
+
+    // when: 첫 회차 마감 정각 (첫 회차는 마감 지남, 두 번째 회차는 마감 전)
+    mutableClock.setInstant(DEADLINE);
+
+    // then
+    list(guestId, "?status=EXPIRED")
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(earlyPending));
+    list(guestId, "?status=PENDING")
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(laterPending));
+    list(guestId, "?status=REJECTED").andExpect(jsonPath("$.items", hasSize(2)));
+  }
+
+  @Test
   @DisplayName("status 필터는 처리된 상태도 거른다: APPROVED만 요청하면 승인된 신청만 온다")
   void list_approvedFilter_returnsOnlyApproved() throws Exception {
     // given
@@ -764,12 +858,35 @@ class ExcuseRequestControllerTest {
   }
 
   @Test
-  @DisplayName("목록: 그룹 멤버가 아니면 403 NOT_GROUP_MEMBER, 없는 status 값이나 size 범위 밖이면 400 VALIDATION_FAILED")
-  void list_rejections() throws Exception {
-    list(outsiderId, "").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("NOT_GROUP_MEMBER"));
-    list(guestId, "?status=WAITING").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    list(guestId, "?size=0").andExpect(status().isBadRequest());
-    list(guestId, "?size=51").andExpect(status().isBadRequest());
+  @DisplayName("그룹 멤버가 아니면 목록은 403 NOT_GROUP_MEMBER다")
+  void list_nonMember_forbidden() throws Exception {
+    // when
+    ResultActions result = list(outsiderId, "");
+
+    // then
+    result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("NOT_GROUP_MEMBER"));
+  }
+
+  @Test
+  @DisplayName("없는 status 값이면 목록은 400 VALIDATION_FAILED다")
+  void list_unknownStatus_badRequest() throws Exception {
+    // when
+    ResultActions result = list(guestId, "?status=WAITING");
+
+    // then
+    result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 51})
+  @DisplayName("size가 1~50 밖이면 목록은 400 VALIDATION_FAILED다 (1과 50은 허용)")
+  void list_sizeOutOfRange_badRequest(int size) throws Exception {
+    // when
+    ResultActions result = list(guestId, "?size=" + size);
+
+    // then
+    result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    list(guestId, "?size=" + (size == 0 ? 1 : 50)).andExpect(status().isOk());
   }
 
   // ---- 다른 기능과의 연동 ----

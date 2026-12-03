@@ -662,4 +662,19 @@ class AttendanceTest {
         .isEqualTo(ErrorCode.INVALID_STATE);
     assertThat(attendance.getStatus()).isEqualTo(status);
   }
+
+  @Test
+  @DisplayName("READY가 아닌 행을 마감 정각에 빠지기 처리하면 마감보다 상태를 먼저 보고 INVALID_STATE로 거절된다")
+  void excuse_notReadyAtDeadline_rejectedWithInvalidStateFirst() {
+    // given
+    Attendance attendance = readyAttendance();
+    ReflectionTestUtils.setField(attendance, "status", AttendanceStatus.MOVING);
+
+    // when & then
+    assertThatThrownBy(() -> attendance.excuse(EXCUSE_DEADLINE))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(attendance.getStatus()).isEqualTo(AttendanceStatus.MOVING);
+  }
 }

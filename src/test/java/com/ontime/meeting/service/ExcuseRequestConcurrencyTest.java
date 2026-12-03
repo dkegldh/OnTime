@@ -234,6 +234,81 @@ class ExcuseRequestConcurrencyTest {
     assertThat(requestStatus + "/" + attendanceStatus).isIn("APPROVED/EXCUSED", "CANCELED/READY");
   }
 
+  /**
+   * 승인 트랜잭션이 신청을 PENDING으로 읽고 바꾼 뒤(아직 flush 전) 멈추게 하고, 그동안 {@code competitor} 가 같은 신청을 처리해
+   * 커밋하게 한다. 이어서 승인 트랜잭션을 커밋하고 그 결과(예외 또는 null)를 돌려준다.
+   */
+  private Object approveAfterCompetitorCommits(Long requestId, Runnable competitor)
+      throws Exception {
+    CountDownLatch approved = new CountDownLatch(1);
+    CountDownLatch commitApprove = new CountDownLatch(1);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    Future<Object> approve =
+        executor.submit(
+            () -> {
+              try {
+                transactionTemplate.executeWithoutResult(
+                    s -> {
+                      excuseRequestService.approve(ownerId, requestId);
+                      approved.countDown();
+                      try {
+                        commitApprove.await(10, TimeUnit.SECONDS);
+                      } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                      }
+                    });
+                return null;
+              } catch (Exception e) {
+                return e;
+              }
+            });
+    approved.await(10, TimeUnit.SECONDS);
+    competitor.run();
+    commitApprove.countDown();
+    Object result = approve.get(10, TimeUnit.SECONDS);
+    executor.shutdown();
+    return result;
+  }
+
+  private String requestStatusOf(Long requestId) {
+    return jdbcTemplate.queryForObject(
+        "select status from excuse_requests where id = ?", String.class, requestId);
+  }
+
+  @Test
+  @DisplayName("승인이 PENDING을 읽은 뒤 취소가 먼저 커밋되면, 승인은 @Version 충돌로 실패하고 CANCELED/READY가 남는다")
+  void approve_cancelCommitsAfterApproveLoaded_optimisticLockFailure() throws Exception {
+    // given
+    Long requestId = excuseRequestService.request(guestId, meetingId, null).id();
+
+    // when
+    Object result =
+        approveAfterCompetitorCommits(
+            requestId, () -> excuseRequestService.cancel(guestId, meetingId));
+
+    // then: 앱 검사(PENDING)를 이미 통과한 승인도 버전이 바뀌어 커밋되지 않는다 (응답은 409 CONCURRENT_UPDATE)
+    assertThat(result).isInstanceOf(ObjectOptimisticLockingFailureException.class);
+    assertThat(requestStatusOf(requestId)).isEqualTo("CANCELED");
+    assertThat(attendanceStatusOf(guestId)).isEqualTo("READY");
+  }
+
+  @Test
+  @DisplayName("승인이 PENDING을 읽은 뒤 거절이 먼저 커밋되면, 승인은 @Version 충돌로 실패하고 REJECTED/READY가 남는다")
+  void approve_rejectCommitsAfterApproveLoaded_optimisticLockFailure() throws Exception {
+    // given
+    Long requestId = excuseRequestService.request(guestId, meetingId, null).id();
+
+    // when
+    Object result =
+        approveAfterCompetitorCommits(
+            requestId, () -> excuseRequestService.reject(ownerId, requestId));
+
+    // then
+    assertThat(result).isInstanceOf(ObjectOptimisticLockingFailureException.class);
+    assertThat(requestStatusOf(requestId)).isEqualTo("REJECTED");
+    assertThat(attendanceStatusOf(guestId)).isEqualTo("READY");
+  }
+
   @Test
   @DisplayName("신청 검사 뒤 그룹 나가기가 먼저 커밋되면, 신청 저장의 FK 위반이 NOT_GROUP_MEMBER로 바뀌고 신청은 남지 않는다")
   void request_leaveCommitsFirst_rejectedWithNotGroupMember() throws Exception {

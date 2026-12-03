@@ -120,11 +120,19 @@ class ExcuseRequestConstraintTest {
   }
 
   @Test
-  @DisplayName("PENDING인데 처리 시각이 있거나, 처리됐는데 처리 시각이 없으면 CHECK가 거절한다")
-  void decidedAtMismatch_rejectedByCheck() {
+  @DisplayName("PENDING인데 처리 시각이 있으면 CHECK가 거절한다")
+  void pendingWithDecidedAt_rejectedByCheck() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("PENDING", AT))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("chk_excuse_requests_decided");
+    assertThat(requestCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("처리된 신청인데 처리 시각이 없으면 CHECK가 거절한다")
+  void decidedWithoutDecidedAt_rejectedByCheck() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("APPROVED", null))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("chk_excuse_requests_decided");
@@ -134,6 +142,7 @@ class ExcuseRequestConstraintTest {
   @Test
   @DisplayName("저장 상태에 없는 값(EXPIRED 포함)은 CHECK가 거절한다. 만료는 저장하지 않는다")
   void unknownStatus_rejectedByCheck() {
+    // when & then
     assertThatThrownBy(() -> insertRaw("EXPIRED", AT))
         .isInstanceOf(DataIntegrityViolationException.class)
         .hasMessageContaining("excuse_requests_status_check");
