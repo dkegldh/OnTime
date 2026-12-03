@@ -189,6 +189,72 @@ class FineLedgerConstraintTest {
         .contains("'CHARGE'");
   }
 
+  @Test
+  @DisplayName("같은 CHARGE를 가리키는 WAIVE를 두 번 넣으면 부분 유니크 인덱스가 거절하고 1행만 남는다")
+  void insert_secondWaiveForSameCharge_rejectedByPartialUniqueIndex() {
+    // given
+    FineLedger charge = saveCharge();
+    insertRaw("WAIVE", null, 3000, true, true, charge.getId());
+
+    // when & then
+    assertThatThrownBy(() -> insertRaw("WAIVE", null, 3000, true, true, charge.getId()))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining(FineLedger.UNIQUE_WAIVE_PER_CHARGE);
+    assertThat(ledgerCount()).isEqualTo(2L);
+  }
+
+  @Test
+  @DisplayName("면제 부분 유니크 인덱스는 ref_ledger_id 에 type = 'WAIVE' 조건으로 만들어진다")
+  void waiveUniqueIndex_definedWithWaivePredicate() {
+    // when
+    String indexDef =
+        jdbcTemplate.queryForObject(
+            "select indexdef from pg_indexes where indexname = ?",
+            String.class,
+            FineLedger.UNIQUE_WAIVE_PER_CHARGE);
+
+    // then
+    assertThat(indexDef)
+        .startsWith("CREATE UNIQUE INDEX")
+        .contains("(ref_ledger_id)")
+        .contains("WHERE")
+        .contains("'WAIVE'");
+  }
+
+  @Test
+  @DisplayName("원래 행(ref_ledger_id)이 없는 WAIVE는 CHECK 제약으로 거절된다")
+  void insert_waiveWithoutRef_rejected() {
+    // when & then
+    assertThatThrownBy(() -> insertRaw("WAIVE", null, 3000, true, true, null))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_ref");
+    assertThat(ledgerCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("원래 행을 가리키는 PAYMENT는 CHECK 제약으로 거절된다 (ref 는 WAIVE 만)")
+  void insert_paymentWithRef_rejected() {
+    // given
+    FineLedger charge = saveCharge();
+
+    // when & then
+    assertThatThrownBy(() -> insertRaw("PAYMENT", null, 1000, false, false, charge.getId()))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_ref");
+    assertThat(ledgerCount()).isEqualTo(1L);
+  }
+
+  @Test
+  @DisplayName("0원 PAYMENT는 CHECK 제약으로 거절되고, 1원 PAYMENT는 저장된다")
+  void insert_zeroPayment_rejectedButOneWonAllowed() {
+    // when & then
+    assertThatThrownBy(() -> insertRaw("PAYMENT", null, 0, false, false))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_payment_amount");
+    insertRaw("PAYMENT", null, 1, false, false);
+    assertThat(ledgerCount()).isEqualTo(1L);
+  }
+
   // ---- CHECK ----
 
   @Test
