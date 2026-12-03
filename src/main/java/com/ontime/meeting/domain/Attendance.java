@@ -130,6 +130,22 @@ public class Attendance extends BaseTimeEntity {
   }
 
   /**
+   * 빠지기: {@code READY → EXCUSED}. 방장이 빠지기 신청을 승인할 때 부른다. 빠진 행은 지각/결석 판정과 벌금 부과에서 빠진다.
+   *
+   * <p>READY가 아니면 {@code INVALID_STATE}, 빠지기 마감(약속 24시간 전)이 지났으면(정각 포함) {@code
+   * EXCUSE_DEADLINE_PASSED}.
+   */
+  public void excuse(Instant now) {
+    if (status != AttendanceStatus.READY) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    if (meeting.isExcuseClosedAt(now)) {
+      throw new BusinessException(ErrorCode.EXCUSE_DEADLINE_PASSED);
+    }
+    this.status = AttendanceStatus.EXCUSED;
+  }
+
+  /**
    * 지각: {@code READY/MOVING → LATE}. 스케줄러가 약속시간 + 유예 정각부터 호출한다. 출발/도착 시각은 바꾸지 않는다.
    *
    * <p>READY/MOVING이 아니거나 유예 끝 전이면 {@code INVALID_STATE}.
