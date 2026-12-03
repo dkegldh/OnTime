@@ -245,6 +245,19 @@ class FineLedgerConstraintTest {
   }
 
   @Test
+  @DisplayName("원래 행을 가리키는 CHARGE는 CHECK 제약으로 거절된다 (ref 는 WAIVE 만)")
+  void insert_chargeWithRef_rejected() {
+    // given
+    FineLedger charge = saveCharge();
+
+    // when & then: 유니크 인덱스보다 CHECK 가 먼저 검사된다
+    assertThatThrownBy(() -> insertRaw("CHARGE", "LATE", 3000, true, true, charge.getId()))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_ref");
+    assertThat(ledgerCount()).isEqualTo(1L);
+  }
+
+  @Test
   @DisplayName("0원 PAYMENT는 CHECK 제약으로 거절되고, 1원 PAYMENT는 저장된다")
   void insert_zeroPayment_rejectedButOneWonAllowed() {
     // when & then

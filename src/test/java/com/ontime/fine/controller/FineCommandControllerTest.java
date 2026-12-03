@@ -300,55 +300,131 @@ class FineCommandControllerTest {
     assertThat(balanceOf(member)).isEqualTo(2999);
   }
 
+  private Long idOf(ResultActions result) throws Exception {
+    return objectMapper
+        .readTree(result.andReturn().getResponse().getContentAsString())
+        .get("id")
+        .asLong();
+  }
+
   @Test
-  @DisplayName("CHARGE가 아닌 행(PAYMENT, WAIVE)을 면제하면 409 INVALID_STATE이고 원장이 늘지 않는다")
-  void waive_nonCharge_invalidState() throws Exception {
-    // given
-    Long lateId = chargeLate(group, member);
+  @DisplayName("PAYMENT 행을 면제하면 409 INVALID_STATE이고 원장이 늘지 않는다")
+  void waive_paymentRow_invalidState() throws Exception {
+    // given: 잔액 9,000 에서 1,000 납부
+    chargeLate(group, member);
     chargeAbsent(group, member);
-    Long paymentId =
-        objectMapper
-            .readTree(
-                pay(owner, group.getId(), member.getId(), 1000L)
-                    .andReturn()
-                    .getResponse()
-                    .getContentAsString())
-            .get("id")
-            .asLong();
-    Long waiveId =
-        objectMapper
-            .readTree(
-                waive(owner, group.getId(), lateId).andReturn().getResponse().getContentAsString())
-            .get("id")
-            .asLong();
+    Long paymentId = idOf(pay(owner, group.getId(), member.getId(), 1000L));
     long before = ledgerCount();
 
-    // when & then
-    waive(owner, group.getId(), paymentId)
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
-    waive(owner, group.getId(), waiveId)
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    // when
+    ResultActions result = waive(owner, group.getId(), paymentId);
+
+    // then
+    result.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
     assertThat(ledgerCount()).isEqualTo(before);
   }
 
   @Test
-  @DisplayName("없는 원장 행이나 다른 그룹의 원장 행을 면제하면 404 FINE_LEDGER_NOT_FOUND이고 원장이 늘지 않는다")
-  void waive_missingOrOtherGroupLedger_notFound() throws Exception {
-    // given: 다른 그룹(방장은 외부인)의 CHARGE
-    MeetingGroup otherGroup = saveGroup(FineRule.money(3000), outsider);
-    Long otherCharge = chargeLate(otherGroup, outsider);
+  @DisplayName("WAIVE 행을 면제하면 409 INVALID_STATE이고 원장이 늘지 않는다")
+  void waive_waiveRow_invalidState() throws Exception {
+    // given
+    Long lateId = chargeLate(group, member);
+    chargeAbsent(group, member);
+    Long waiveId = idOf(waive(owner, group.getId(), lateId));
     long before = ledgerCount();
 
-    // when & then
-    waive(owner, group.getId(), otherCharge + 1000)
+    // when
+    ResultActions result = waive(owner, group.getId(), waiveId);
+
+    // then
+    result.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    assertThat(ledgerCount()).isEqualTo(before);
+  }
+
+  @Test
+  @DisplayName("잔액이 0이어도 PAYMENT 행 면제는 잔액보다 상태를 먼저 보고 INVALID_STATE다 (WAIVE_EXCEEDS_BALANCE 아님)")
+  void waive_paymentRowWithZeroBalance_invalidStateBeforeBalance() throws Exception {
+    // given: 지각 3,000 을 전액 납부 → 잔액 0, PAYMENT 금액 3,000 > 잔액
+    chargeLate(group, member);
+    Long paymentId = idOf(pay(owner, group.getId(), member.getId(), 3000L));
+
+    // when
+    ResultActions result = waive(owner, group.getId(), paymentId);
+
+    // then
+    result.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+    assertThat(ledgerCount()).isEqualTo(2);
+  }
+
+  @Test
+  @DisplayName("없는 원장 행을 면제하면 404 FINE_LEDGER_NOT_FOUND이고 원장이 늘지 않는다")
+  void waive_missingLedger_notFound() throws Exception {
+    // given
+    Long lateId = chargeLate(group, member);
+
+    // when
+    ResultActions result = waive(owner, group.getId(), lateId + 1000);
+
+    // then
+    result
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("FINE_LEDGER_NOT_FOUND"))
         .andExpect(jsonPath("$.message").value("벌금 기록을 찾을 수 없어요."));
-    waive(owner, group.getId(), otherCharge)
+    assertThat(ledgerCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("다른 그룹의 원장 행을 면제하면 404 FINE_LEDGER_NOT_FOUND이고 원장이 늘지 않는다")
+  void waive_otherGroupLedger_notFound() throws Exception {
+    // given: 다른 그룹(방장은 외부인)의 CHARGE
+    MeetingGroup otherGroup = saveGroup(FineRule.money(3000), outsider);
+    Long otherCharge = chargeLate(otherGroup, outsider);
+
+    // when
+    ResultActions result = waive(owner, group.getId(), otherCharge);
+
+    // then
+    result
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("FINE_LEDGER_NOT_FOUND"));
+    assertThat(ledgerCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("이미 면제돼 잔액이 0인 CHARGE를 다시 면제하면 잔액보다 중복을 먼저 보고 ALREADY_WAIVED다")
+  void waive_alreadyWaivedWithZeroBalance_alreadyWaivedBeforeBalance() throws Exception {
+    // given: 지각 3,000 만 부과하고 면제 → 잔액 0
+    Long lateId = chargeLate(group, member);
+    waive(owner, group.getId(), lateId).andExpect(status().isCreated());
+
+    // when
+    ResultActions result = waive(owner, group.getId(), lateId);
+
+    // then
+    result.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_WAIVED"));
+    assertThat(ledgerCount()).isEqualTo(2);
+  }
+
+  @Test
+  @DisplayName("면제 잔액 검사는 그 사용자 잔액만 본다: 다른 멤버의 잔액(9,000)이 있어도 본인 잔액 2,999 < 3,000이면 WAIVE_EXCEEDS_BALANCE")
+  void waive_otherMemberBalanceDoesNotCover_conflict() throws Exception {
+    // given: 멤버 9,000 부과 · 6,001 납부 → 잔액 2,999. 다른 멤버는 9,000
+    User other = userRepository.save(User.create("다른멤버"));
+    groupMemberRepository.save(GroupMember.member(group, other));
+    Long lateId = chargeLate(group, member);
+    chargeAbsent(group, member);
+    pay(owner, group.getId(), member.getId(), 6001L).andExpect(status().isCreated());
+    chargeLate(group, other);
+    chargeAbsent(group, other);
+    long before = ledgerCount();
+
+    // when
+    ResultActions result = waive(owner, group.getId(), lateId);
+
+    // then
+    result
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("WAIVE_EXCEEDS_BALANCE"));
     assertThat(ledgerCount()).isEqualTo(before);
   }
 
@@ -374,6 +450,7 @@ class FineCommandControllerTest {
 
     // then
     result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWNER_ONLY"));
+    assertThat(ledgerCount()).isZero();
   }
 
   @Test
@@ -401,6 +478,22 @@ class FineCommandControllerTest {
 
     // when
     ResultActions result = waive(owner, group.getId(), lateId);
+
+    // then
+    result.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("GROUP_NOT_FOUND"));
+    assertThat(ledgerCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("삭제된 그룹에 외부인이 면제를 요청하면 멤버보다 그룹을 먼저 보고 404 GROUP_NOT_FOUND다")
+  void waive_deletedGroupByNonMember_groupNotFoundFirst() throws Exception {
+    // given
+    Long lateId = chargeLate(group, member);
+    jdbcTemplate.update(
+        "update meeting_groups set deleted_at = now() where id = ?", group.getId());
+
+    // when
+    ResultActions result = waive(outsider, group.getId(), lateId);
 
     // then
     result.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("GROUP_NOT_FOUND"));
@@ -520,6 +613,42 @@ class FineCommandControllerTest {
   }
 
   @Test
+  @DisplayName("납부 잔액 검사는 그 사용자 잔액만 본다: 다른 멤버에게 9,000이 있어도 잔액 0인 멤버는 1원도 납부할 수 없다")
+  void pay_otherMemberHasBalance_conflict() throws Exception {
+    // given: 다른 멤버에게만 9,000 부과
+    User other = userRepository.save(User.create("다른멤버"));
+    groupMemberRepository.save(GroupMember.member(group, other));
+    chargeLate(group, other);
+    chargeAbsent(group, other);
+
+    // when
+    ResultActions result = pay(owner, group.getId(), member.getId(), 1L);
+
+    // then
+    result
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("PAYMENT_EXCEEDS_BALANCE"));
+    assertThat(ledgerCount()).isEqualTo(2);
+    assertThat(balanceOf(member)).isZero();
+  }
+
+  @Test
+  @DisplayName("삭제된 그룹에 납부를 기록하면 404 GROUP_NOT_FOUND이고 원장이 늘지 않는다")
+  void pay_deletedGroup_notFound() throws Exception {
+    // given
+    chargeLate(group, member);
+    jdbcTemplate.update(
+        "update meeting_groups set deleted_at = now() where id = ?", group.getId());
+
+    // when
+    ResultActions result = pay(owner, group.getId(), member.getId(), 1000L);
+
+    // then
+    result.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("GROUP_NOT_FOUND"));
+    assertThat(ledgerCount()).isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("다른 그룹의 벌금은 이 그룹 잔액에 들어가지 않는다: 다른 그룹에만 부과된 사용자는 이 그룹에 납부할 수 없다")
   void pay_balanceIsPerGroup() throws Exception {
     // given: 다른 그룹에서만 3,000원 부과
@@ -534,6 +663,7 @@ class FineCommandControllerTest {
     result
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("PAYMENT_EXCEEDS_BALANCE"));
+    assertThat(ledgerCount()).isEqualTo(1);
   }
 
   @Test
@@ -595,18 +725,30 @@ class FineCommandControllerTest {
   }
 
   @Test
-  @DisplayName("userId나 amount가 없으면 400 VALIDATION_FAILED다")
-  void pay_missingFields_badRequest() throws Exception {
+  @DisplayName("userId가 없으면 400 VALIDATION_FAILED다")
+  void pay_missingUserId_badRequest() throws Exception {
     // given
     chargeLate(group, member);
 
-    // when & then
-    pay(owner, group.getId(), null, 1000L)
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    pay(owner, group.getId(), member.getId(), null)
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    // when
+    ResultActions result = pay(owner, group.getId(), null, 1000L);
+
+    // then
+    result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    assertThat(ledgerCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("amount가 없으면 400 VALIDATION_FAILED다")
+  void pay_missingAmount_badRequest() throws Exception {
+    // given
+    chargeLate(group, member);
+
+    // when
+    ResultActions result = pay(owner, group.getId(), member.getId(), null);
+
+    // then
+    result.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     assertThat(ledgerCount()).isEqualTo(1);
   }
 

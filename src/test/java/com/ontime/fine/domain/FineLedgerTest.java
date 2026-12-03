@@ -235,19 +235,28 @@ class FineLedgerTest {
   }
 
   @Test
-  @DisplayName("CHARGE가 아닌 행(WAIVE, PAYMENT)은 면제할 수 없다: INVALID_STATE")
-  void waive_nonCharge_rejectedWithInvalidState() {
+  @DisplayName("WAIVE 행은 다시 면제할 수 없다: INVALID_STATE")
+  void waive_waiveRow_rejectedWithInvalidState() {
     // given
-    MeetingGroup group = group(FineRule.money(3000));
-    FineLedger charge = FineLedger.charge(lateArrived(Meeting.oneTimeOf(group)), CHARGED_AT);
+    FineLedger charge =
+        FineLedger.charge(lateArrived(Meeting.oneTimeOf(group(FineRule.money(3000)))), CHARGED_AT);
     FineLedger waive = FineLedger.waive(charge, RECORDED_AT);
-    FineLedger payment = FineLedger.payment(group, User.create("멤버"), 1000, RECORDED_AT);
 
     // when & then
     assertThatThrownBy(() -> FineLedger.waive(waive, RECORDED_AT))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(ErrorCode.INVALID_STATE);
+  }
+
+  @Test
+  @DisplayName("PAYMENT 행은 면제할 수 없다: INVALID_STATE")
+  void waive_paymentRow_rejectedWithInvalidState() {
+    // given
+    FineLedger payment =
+        FineLedger.payment(group(FineRule.money(3000)), User.create("멤버"), 1000, RECORDED_AT);
+
+    // when & then
     assertThatThrownBy(() -> FineLedger.waive(payment, RECORDED_AT))
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")

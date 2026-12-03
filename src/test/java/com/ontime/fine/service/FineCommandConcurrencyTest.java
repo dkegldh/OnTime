@@ -49,7 +49,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 면제·납부의 동시 요청. 잔액 검사를 여러 요청이 동시에 통과해 잔액이 음수가 되거나 같은 CHARGE 가 두 번 면제되지 않는지 본다. 그룹 행
- * 잠금({@code SELECT ... FOR UPDATE})이 같은 그룹의 기록을 하나씩 진행하게 해야 한다.
+ * 잠금({@code SELECT ... FOR NO KEY UPDATE})이 같은 그룹의 기록을 하나씩 진행하게 해야 한다.
  *
  * <p>스레드마다 별도 트랜잭션이어야 경합이 재현되므로 클래스에 {@code @Transactional} 을 붙이지 않고 {@code @AfterEach} 에서
  * 정리한다.
@@ -217,6 +217,7 @@ class FineCommandConcurrencyTest {
     // then
     Map<Object, Integer> counts = countByKind(results);
     assertThat(counts).containsEntry("OK", 9).containsEntry(ErrorCode.PAYMENT_EXCEEDS_BALANCE, 1);
+    assertThat(countOf("PAYMENT")).isEqualTo(9);
     assertThat(balance()).isZero();
   }
 
@@ -367,6 +368,113 @@ class FineCommandConcurrencyTest {
       assertThat(balance()).isZero();
     } finally {
       commitPayment.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  @DisplayName("면제가 그룹 잠금을 쥔 동안 납부는 기다렸다가, 면제로 줄어든 잔액을 보고 PAYMENT_EXCEEDS_BALANCE로 거절된다")
+  void pay_waitsForWaiveLock_thenRejectedByUpdatedBalance() throws Exception {
+    // given: 잔액 3,000. 면제 트랜잭션이 지각 3,000 을 면제하고 커밋 전에 멈춘다
+    Long lateId = chargeLate();
+    CountDownLatch recorded = new CountDownLatch(1);
+    CountDownLatch commitWaive = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> waive =
+          executor.submit(
+              () ->
+                  transactionTemplate.executeWithoutResult(
+                      s -> {
+                        fineCommandService.waive(owner.getId(), group.getId(), lateId);
+                        recorded.countDown();
+                        try {
+                          commitWaive.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+      assertThat(recorded.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // when: 납부는 그룹 잠금을 기다린다
+      Future<Object> payment =
+          executor.submit(
+              () -> {
+                try {
+                  return fineCommandService.recordPayment(
+                      owner.getId(), group.getId(), member.getId(), 3000);
+                } catch (Exception e) {
+                  return e;
+                }
+              });
+      awaitBlockedSession();
+      assertThat(payment.isDone()).isFalse();
+      commitWaive.countDown();
+      waive.get(10, TimeUnit.SECONDS);
+      Object result = payment.get(10, TimeUnit.SECONDS);
+
+      // then
+      assertThat(result)
+          .isInstanceOf(BusinessException.class)
+          .extracting("errorCode")
+          .isEqualTo(ErrorCode.PAYMENT_EXCEEDS_BALANCE);
+      assertThat(countOf("PAYMENT")).isZero();
+      assertThat(balance()).isZero();
+    } finally {
+      commitWaive.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  @DisplayName("방장이 그룹 잠금을 쥔 동안에도 일반 멤버의 요청은 잠금을 기다리지 않고 바로 OWNER_ONLY로 거절된다")
+  void member_doesNotWaitForGroupLock() throws Exception {
+    // given: 방장의 납부 트랜잭션이 잠금을 쥐고 커밋 전에 멈춘다
+    chargeLate();
+    chargeAbsent();
+    CountDownLatch recorded = new CountDownLatch(1);
+    CountDownLatch commitFirst = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> first =
+          executor.submit(
+              () ->
+                  transactionTemplate.executeWithoutResult(
+                      s -> {
+                        fineCommandService.recordPayment(
+                            owner.getId(), group.getId(), member.getId(), 1000);
+                        recorded.countDown();
+                        try {
+                          commitFirst.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+      assertThat(recorded.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // when: 잠금이 쥐어진 상태에서 일반 멤버가 납부를 기록한다
+      Future<Object> memberRequest =
+          executor.submit(
+              () -> {
+                try {
+                  return fineCommandService.recordPayment(
+                      member.getId(), group.getId(), member.getId(), 1000);
+                } catch (Exception e) {
+                  return e;
+                }
+              });
+
+      // then: 첫 트랜잭션이 커밋하기 전에 끝난다
+      Object result = memberRequest.get(5, TimeUnit.SECONDS);
+      assertThat(result)
+          .isInstanceOf(BusinessException.class)
+          .extracting("errorCode")
+          .isEqualTo(ErrorCode.OWNER_ONLY);
+      commitFirst.countDown();
+      first.get(10, TimeUnit.SECONDS);
+      assertThat(countOf("PAYMENT")).isEqualTo(1);
+    } finally {
+      commitFirst.countDown();
       executor.shutdownNow();
     }
   }
