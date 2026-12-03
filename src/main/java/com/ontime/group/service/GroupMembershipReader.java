@@ -31,15 +31,16 @@ public class GroupMembershipReader {
   }
 
   /**
-   * {@link #getMembership} 과 같지만, 그룹 행을 먼저 {@code SELECT ... FOR UPDATE} 로 잠근다. 잠금은 호출한 서비스의
-   * 트랜잭션이 끝날 때 풀린다. 같은 그룹의 벌금 면제·납부를 하나씩 진행할 때 쓴다.
+   * 삭제되지 않은 그룹 행을 잠근다(PostgreSQL {@code SELECT ... FOR NO KEY UPDATE}). 잠금은 호출한 서비스의 트랜잭션이 끝날 때
+   * 풀린다. 같은 그룹의 벌금 면제·납부를 하나씩 진행할 때 쓴다. 그룹을 참조하는 INSERT(FK 검사의 {@code FOR KEY SHARE})와는
+   * 충돌하지 않는다.
+   *
+   * <p>권한 검사를 마친 뒤 부른다. 거절될 요청이 잠금을 잡아 정상 요청을 기다리게 하지 않기 위해서다. 그 사이 그룹이 삭제됐으면
+   * {@code GROUP_NOT_FOUND}.
    */
-  public GroupMember getMembershipLockingGroup(Long userId, Long groupId) {
+  public void lockGroup(Long groupId) {
     meetingGroupRepository
         .findByIdForUpdate(groupId)
         .orElseThrow(() -> new BusinessException(ErrorCode.GROUP_NOT_FOUND));
-    return groupMemberRepository
-        .findByGroupIdAndUserId(groupId, userId)
-        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_GROUP_MEMBER));
   }
 }

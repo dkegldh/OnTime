@@ -20,8 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
  * 벌금 면제와 납부 기록. 방장만 기록한다. 원장은 append-only 라 행을 추가할 뿐 기존 행을 바꾸지 않는다.
  *
  * <p>잔액({@code CHARGE 합 − WAIVE 합 − PAYMENT 합})은 항상 0 이상이다. 잔액 검사와 저장 사이에 같은 사용자의 다른 기록이 끼어들면
- * 둘 다 검사를 통과해 음수가 될 수 있으므로, 그룹 행을 {@code SELECT ... FOR UPDATE} 로 잠가 같은 그룹의 면제·납부를 하나씩
- * 진행한다. (스케줄러의 부과는 잔액을 늘리기만 하므로 잠그지 않는다)
+ * 둘 다 검사를 통과해 음수가 될 수 있으므로, 권한 검사 뒤 그룹 행을 잠가({@code SELECT ... FOR NO KEY UPDATE}) 같은 그룹의
+ * 면제·납부를 하나씩 진행한다. (스케줄러의 부과는 잔액을 늘리기만 하므로 잠그지 않는다)
+ *
+ * <p>잠금을 기다린 요청이 앞 요청의 커밋을 보는 것은 PostgreSQL 기본 격리 수준 READ COMMITTED 가 문장마다 새 스냅샷을 잡기
+ * 때문이다. REPEATABLE READ 이상으로 올리면 이 방어가 바뀌므로 다시 검토해야 한다.
  *
  * <p>검사 순서: 그룹({@code GROUP_NOT_FOUND}) → 멤버({@code NOT_GROUP_MEMBER}) → 방장({@code OWNER_ONLY}) → 대상 → 상태
  * → 잔액. 거절된 요청은 원장에 아무것도 남기지 않는다.
@@ -92,10 +95,11 @@ public class FineCommandService {
     return FineLedgerItem.from(payment);
   }
 
-  /** 그룹 행을 잠그고 멤버·방장 검사를 한다. 잠금은 이 트랜잭션이 끝날 때 풀린다. */
+  /** 멤버·방장 검사를 한 뒤 그룹 행을 잠근다. 잠금은 이 트랜잭션이 끝날 때 풀린다. */
   private GroupMember validateOwnerLockingGroup(Long userId, Long groupId) {
-    GroupMember membership = groupMembershipReader.getMembershipLockingGroup(userId, groupId);
+    GroupMember membership = groupMembershipReader.getMembership(userId, groupId);
     membership.validateOwner();
+    groupMembershipReader.lockGroup(groupId);
     return membership;
   }
 
