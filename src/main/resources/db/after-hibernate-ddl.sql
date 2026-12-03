@@ -11,3 +11,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_fine_ledger_charge_attendance
 CREATE UNIQUE INDEX IF NOT EXISTS uk_excuse_requests_pending_attendance
     ON excuse_requests (attendance_id)
     WHERE status = 'PENDING';
+
+-- 벌금 원장: CHARGE 당 면제(WAIVE) 1행. (전액 면제만 있으므로 두 번째 면제는 잔액을 이중으로 줄인다)
+CREATE UNIQUE INDEX IF NOT EXISTS uk_fine_ledger_waive_ref
+    ON fine_ledger (ref_ledger_id)
+    WHERE type = 'WAIVE';
