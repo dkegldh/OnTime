@@ -95,7 +95,12 @@ public class FineCommandService {
     return FineLedgerItem.from(payment);
   }
 
-  /** 멤버·방장 검사를 한 뒤 그룹 행을 잠근다. 잠금은 이 트랜잭션이 끝날 때 풀린다. */
+  /**
+   * 멤버·방장 검사를 한 뒤 그룹 행을 잠근다. 잠금은 이 트랜잭션이 끝날 때 풀린다.
+   *
+   * <p>권한 검사는 잠금 밖에서 한다. 방장 위임 같은 역할 변경 기능이 없고 방장은 그룹을 나갈 수 없다는 전제다. 역할 변경을 추가하면
+   * 잠근 뒤 방장 여부를 다시 확인해야 한다. (그룹 삭제는 잠금 쿼리가 {@code deleted_at} 을 다시 보므로 괜찮다)
+   */
   private GroupMember validateOwnerLockingGroup(Long userId, Long groupId) {
     GroupMember membership = groupMembershipReader.getMembership(userId, groupId);
     membership.validateOwner();
