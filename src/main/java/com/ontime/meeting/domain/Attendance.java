@@ -62,7 +62,7 @@ public class Attendance extends BaseTimeEntity {
 
   private Instant arrivedAt;
 
-  /** 도착 버튼과 지각 스케줄러가 같은 행을 동시에 바꿀 수 있어 낙관적 락을 쓴다. */
+  /** 도착 버튼, 지각 스케줄러, 빠지기 승인이 같은 행을 동시에 바꿀 수 있어 낙관적 락을 쓴다. */
   @Version private long version;
 
   private Attendance(Meeting meeting, User user) {

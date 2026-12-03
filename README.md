@@ -719,7 +719,7 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 
 #### 신청 요청
 
-본문은 생략할 수 있습니다. `reason` 은 선택이고 최대 100자입니다. 앞뒤 공백을 지운 뒤 비었으면 `null` 로 저장합니다.
+본문은 생략할 수 있습니다. `reason` 은 선택이고 보낸 값 그대로(앞뒤 공백 포함) 최대 100자입니다. 앞뒤 공백을 지워 저장하고, 지운 뒤 비었으면 `null` 로 저장합니다.
 
 ```json
 { "reason": "출장이 잡혔어요" }
@@ -762,7 +762,7 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | `INVALID_STATE` | 409 | 신청: 이 회차에 내 참석 행이 없음(시작 뒤 참여), 참석 상태가 READY가 아님(이미 빠짐 등). 승인/거절: 대기 신청이 아님(이미 처리됨) |
 | `EXCUSE_DEADLINE_PASSED` | 409 | 신청/취소/승인/거절: 약속 24시간 전 이후(정각 포함) |
 | `EXCUSE_ALREADY_REQUESTED` | 409 | 신청: 이미 대기 신청이 있음 (동시 요청 포함) |
-| `CONCURRENT_UPDATE` | 409 | 취소/승인/거절: 같은 신청이나 참석 행을 다른 요청이 먼저 바꿈 |
+| `CONCURRENT_UPDATE` | 409 | 취소/승인/거절: 같은 신청이나 참석 행을 다른 요청이 먼저 바꿈. 승인/거절 도중 신청자가 그룹을 나가 신청이 지워진 경우도 포함 |
 | `VALIDATION_FAILED` | 400 | 신청: `reason` 100자 초과. 목록: 없는 `status` 값, `size` 가 1~50 밖 |
 
 검사 순서: 신청은 `MEETING_NOT_FOUND` → `NOT_GROUP_MEMBER` → `INVALID_STATE`(참석 행 없음, READY 아님) → `EXCUSE_DEADLINE_PASSED` → `EXCUSE_ALREADY_REQUESTED`. 취소는 `MEETING_NOT_FOUND` → `NOT_GROUP_MEMBER` → `EXCUSE_REQUEST_NOT_FOUND` → `EXCUSE_DEADLINE_PASSED`. 승인·거절은 `EXCUSE_REQUEST_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` → `INVALID_STATE` → `EXCUSE_DEADLINE_PASSED`. 거절된 요청은 신청과 참석 행을 바꾸지 않습니다.

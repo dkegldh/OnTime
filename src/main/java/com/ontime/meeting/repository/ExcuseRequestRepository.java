@@ -24,12 +24,11 @@ public interface ExcuseRequestRepository extends JpaRepository<ExcuseRequest, Lo
       """)
   Optional<ExcuseRequest> findWithDetailsById(@Param("id") Long id);
 
-  /** 회차에서 사용자의 PENDING 신청. 참석 행당 하나다(부분 유니크 인덱스). */
+  /** 취소용. 회차에서 사용자의 PENDING 신청. 참석 행당 하나다(부분 유니크 인덱스). 마감 판정에 회차가 필요해 같이 읽는다. */
   @Query(
       """
       select r from ExcuseRequest r
       join fetch r.attendance a
-      join fetch a.user
       join fetch a.meeting
       where a.meeting.id = :meetingId
         and a.user.id = :userId
