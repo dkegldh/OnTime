@@ -46,7 +46,8 @@ class FineQueryServiceTest {
 
   private static FineLedgerAggregate lateCharge(Long userId, String nickname) {
     return new FineLedgerAggregate(
-        userId, nickname, null, FineLedgerType.CHARGE, ChargeReason.LATE, FineType.MONEY, 1L, 3000L);
+        userId, nickname, null, FineLedgerType.CHARGE, ChargeReason.LATE, FineType.MONEY, false, 1L,
+        3000L);
   }
 
   @Test

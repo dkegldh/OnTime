@@ -1,7 +1,9 @@
 package com.ontime.fine.dto;
 
 import com.ontime.fine.domain.ChargeReason;
+import com.ontime.fine.domain.FineLedger;
 import com.ontime.fine.domain.FineLedgerType;
+import com.ontime.meeting.domain.Meeting;
 import java.time.Instant;
 
 /**
@@ -24,4 +26,22 @@ public record FineLedgerItem(
     Long meetingId,
     Instant meetingAt,
     Long refLedgerId,
-    Instant createdAt) {}
+    Instant createdAt) {
+
+  /** 원장 행에서 만든다. 사용자와 회차는 트랜잭션 안에서 읽는다. */
+  public static FineLedgerItem from(FineLedger ledger) {
+    Meeting meeting = ledger.getMeeting();
+    FineLedger ref = ledger.getRefLedger();
+    return new FineLedgerItem(
+        ledger.getId(),
+        ledger.getType(),
+        ledger.getReason(),
+        ledger.getAmount(),
+        ledger.getUser().getId(),
+        ledger.getUser().getNickname(),
+        meeting == null ? null : meeting.getId(),
+        meeting == null ? null : meeting.getMeetingAt(),
+        ref == null ? null : ref.getId(),
+        ledger.getCreatedAt());
+  }
+}

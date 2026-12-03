@@ -103,10 +103,22 @@ class FineLedgerConstraintTest {
   /** 참석 행의 그룹/회차/사용자로 원장 행을 SQL 로 직접 넣는다. (애플리케이션 검사를 거치지 않는 경로) */
   private void insertRaw(
       String type, String reason, long amount, boolean withMeeting, boolean withAttendance) {
+    insertRaw(type, reason, amount, withMeeting, withAttendance, null);
+  }
+
+  /** {@code refLedgerId} 까지 넣는다. WAIVE 는 면제하는 CHARGE 를 가리켜야 한다({@code chk_fine_ledger_ref}). */
+  private void insertRaw(
+      String type,
+      String reason,
+      long amount,
+      boolean withMeeting,
+      boolean withAttendance,
+      Long refLedgerId) {
     jdbcTemplate.update(
         "insert into fine_ledger"
-            + " (group_id, meeting_id, attendance_id, user_id, type, reason, amount, created_at)"
-            + " values (?, ?, ?, ?, ?, ?, ?, ?)",
+            + " (group_id, meeting_id, attendance_id, user_id, type, reason, amount, ref_ledger_id,"
+            + " created_at)"
+            + " values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         attendance.getMeeting().getGroup().getId(),
         withMeeting ? attendance.getMeeting().getId() : null,
         withAttendance ? attendance.getId() : null,
@@ -114,6 +126,7 @@ class FineLedgerConstraintTest {
         type,
         reason,
         amount,
+        refLedgerId,
         Timestamp.from(CHARGED_AT));
   }
 
@@ -149,10 +162,10 @@ class FineLedgerConstraintTest {
   @DisplayName("유니크 인덱스는 CHARGE에만 걸린다: 같은 참석 행을 가리키는 WAIVE는 CHARGE와 함께 저장된다")
   void insert_waiveForChargedAttendance_allowedByPartialIndex() {
     // given
-    saveCharge();
+    FineLedger charge = saveCharge();
 
-    // when
-    insertRaw("WAIVE", null, 3000, true, true);
+    // when: 같은 참석 행을 가리키는 WAIVE (면제하는 CHARGE 를 가리킨다)
+    insertRaw("WAIVE", null, 3000, true, true, charge.getId());
 
     // then
     assertThat(ledgerCount()).isEqualTo(2L);
@@ -174,6 +187,85 @@ class FineLedgerConstraintTest {
         .contains("(attendance_id)")
         .contains("WHERE")
         .contains("'CHARGE'");
+  }
+
+  @Test
+  @DisplayName("같은 CHARGE를 가리키는 WAIVE를 두 번 넣으면 부분 유니크 인덱스가 거절하고 1행만 남는다")
+  void insert_secondWaiveForSameCharge_rejectedByPartialUniqueIndex() {
+    // given
+    FineLedger charge = saveCharge();
+    insertRaw("WAIVE", null, 3000, true, true, charge.getId());
+
+    // when & then
+    assertThatThrownBy(() -> insertRaw("WAIVE", null, 3000, true, true, charge.getId()))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining(FineLedger.UNIQUE_WAIVE_PER_CHARGE);
+    assertThat(ledgerCount()).isEqualTo(2L);
+  }
+
+  @Test
+  @DisplayName("면제 부분 유니크 인덱스는 ref_ledger_id 에 type = 'WAIVE' 조건으로 만들어진다")
+  void waiveUniqueIndex_definedWithWaivePredicate() {
+    // when
+    String indexDef =
+        jdbcTemplate.queryForObject(
+            "select indexdef from pg_indexes where indexname = ?",
+            String.class,
+            FineLedger.UNIQUE_WAIVE_PER_CHARGE);
+
+    // then
+    assertThat(indexDef)
+        .startsWith("CREATE UNIQUE INDEX")
+        .contains("(ref_ledger_id)")
+        .contains("WHERE")
+        .contains("'WAIVE'");
+  }
+
+  @Test
+  @DisplayName("원래 행(ref_ledger_id)이 없는 WAIVE는 CHECK 제약으로 거절된다")
+  void insert_waiveWithoutRef_rejected() {
+    // when & then
+    assertThatThrownBy(() -> insertRaw("WAIVE", null, 3000, true, true, null))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_ref");
+    assertThat(ledgerCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("원래 행을 가리키는 PAYMENT는 CHECK 제약으로 거절된다 (ref 는 WAIVE 만)")
+  void insert_paymentWithRef_rejected() {
+    // given
+    FineLedger charge = saveCharge();
+
+    // when & then
+    assertThatThrownBy(() -> insertRaw("PAYMENT", null, 1000, false, false, charge.getId()))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_ref");
+    assertThat(ledgerCount()).isEqualTo(1L);
+  }
+
+  @Test
+  @DisplayName("원래 행을 가리키는 CHARGE는 CHECK 제약으로 거절된다 (ref 는 WAIVE 만)")
+  void insert_chargeWithRef_rejected() {
+    // given
+    FineLedger charge = saveCharge();
+
+    // when & then: 유니크 인덱스보다 CHECK 가 먼저 검사된다
+    assertThatThrownBy(() -> insertRaw("CHARGE", "LATE", 3000, true, true, charge.getId()))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_ref");
+    assertThat(ledgerCount()).isEqualTo(1L);
+  }
+
+  @Test
+  @DisplayName("0원 PAYMENT는 CHECK 제약으로 거절되고, 1원 PAYMENT는 저장된다")
+  void insert_zeroPayment_rejectedButOneWonAllowed() {
+    // when & then
+    assertThatThrownBy(() -> insertRaw("PAYMENT", null, 0, false, false))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("chk_fine_ledger_payment_amount");
+    insertRaw("PAYMENT", null, 1, false, false);
+    assertThat(ledgerCount()).isEqualTo(1L);
   }
 
   // ---- CHECK ----

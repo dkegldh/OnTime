@@ -51,8 +51,9 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 벌금 요약과 원장 내역 통합 테스트. 실제 PostgreSQL. 원장 CHARGE 는 엔티티 팩토리({@link FineLedger#charge})로, 아직 만드는
- * 코드가 없는 WAIVE/PAYMENT(Phase 5) 는 SQL 로 넣는다. 기대값은 손으로 계산한 상수.
+ * 벌금 요약과 원장 내역 통합 테스트. 실제 PostgreSQL. 원장 CHARGE 는 엔티티 팩토리({@link FineLedger#charge})로, 요약 계산만
+ * 보려는 WAIVE/PAYMENT 는 잔액 검사를 거치지 않도록 SQL 로 넣는다. (면제·납부 API 는 {@code FineCommandControllerTest})
+ * 기대값은 손으로 계산한 상수.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -137,7 +138,7 @@ class FineControllerTest {
     return fineLedgerRepository.save(FineLedger.charge(attendance, ABSENT_FROM)).getId();
   }
 
-  /** WAIVE/PAYMENT 는 아직 만드는 코드가 없어(Phase 5) SQL 로 넣는다. */
+  /** WAIVE/PAYMENT 를 SQL 로 넣는다. (요약 계산만 보려고 서비스의 잔액 검사를 거치지 않는다) */
   private Long insertLedger(String type, User user, long amount, Long refLedgerId) {
     return jdbcTemplate.queryForObject(
         """
@@ -283,7 +284,7 @@ class FineControllerTest {
   }
 
   @Test
-  @DisplayName("잔액은 부과 − 면제 − 납부로 계산한다: 9,000 − 3,000 − 2,000 = 4,000")
+  @DisplayName("잔액은 부과 − 면제 − 납부로 계산한다: 9,000 − 3,000 − 2,000 = 4,000. 면제된 지각은 횟수에서 빠진다")
   void summary_balance_subtractsWaiveAndPayment() throws Exception {
     // given
     Long lateId = chargeLate(group, member);
@@ -298,7 +299,7 @@ class FineControllerTest {
         .andExpect(jsonPath("$.members[1].waivedAmount").value(3000))
         .andExpect(jsonPath("$.members[1].paidAmount").value(2000))
         .andExpect(jsonPath("$.members[1].balance").value(4000))
-        .andExpect(jsonPath("$.members[1].lateCount").value(1))
+        .andExpect(jsonPath("$.members[1].lateCount").value(0))
         .andExpect(jsonPath("$.members[1].absentCount").value(1));
   }
 

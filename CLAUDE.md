@@ -144,6 +144,7 @@ LATE         → ABSENT        스케줄러: 약속시간 + absent_after_minutes
 
 - **append-only** 입니다. 원장 행을 UPDATE 하거나 DELETE 하는 코드를 쓰지 않습니다. (엔티티 필드 변경으로 인한 dirty checking UPDATE도 포함)
 - 면제는 원래 행을 고치지 않고 `type = WAIVE`, `ref_ledger_id = 원래 행 id` 인 행을 추가합니다.
+- 면제(CHARGE 전액, CHARGE 당 1회)와 납부 기록은 방장만 합니다. 면제된 CHARGE는 요약 횟수에서 뺍니다. 잔액은 항상 0 이상이어야 해서, 면제·납부는 권한 검사 뒤 그룹 행을 잠그고(`FOR NO KEY UPDATE`) 잔액을 검사합니다.
 - 잔액은 저장하지 않고 계산합니다: `CHARGE 합 − WAIVE 합 − PAYMENT 합`
 - 중복 부과는 DB 부분 유니크 인덱스로 막습니다. 애플리케이션 검사만 믿지 않습니다.
 - 벌칙(TEXT) 그룹도 원장에 `amount = 0` 으로 기록해 횟수를 셉니다.

@@ -54,7 +54,13 @@ public class FineQueryService {
       }
       tallies
           .computeIfAbsent(row.userId(), id -> new FineTally())
-          .add(row.type(), row.reason(), row.meetingFineType(), row.count(), row.amountSum());
+          .add(
+              row.type(),
+              row.reason(),
+              row.meetingFineType(),
+              row.waived(),
+              row.count(),
+              row.amountSum());
     }
 
     List<MemberFineSummary> result = new ArrayList<>(tallies.size());

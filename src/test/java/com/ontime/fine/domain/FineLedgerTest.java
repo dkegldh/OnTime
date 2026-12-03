@@ -3,6 +3,8 @@ package com.ontime.fine.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.ontime.global.error.BusinessException;
+import com.ontime.global.error.ErrorCode;
 import com.ontime.group.domain.ArrivalRule;
 import com.ontime.group.domain.FineRule;
 import com.ontime.group.domain.MeetingGroup;
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class FineLedgerTest {
@@ -185,5 +188,114 @@ class FineLedgerTest {
     assertThatThrownBy(() -> FineLedger.charge(attendance, CHARGED_AT))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("LATE");
+  }
+
+  // ---- 면제 ----
+
+  private static final Instant RECORDED_AT = Instant.parse("2026-12-05T03:00:00Z");
+
+  @Test
+  @DisplayName("면제는 CHARGE 금액 전액의 WAIVE이고, 원래 행을 가리키며 그룹·회차·참석 행·사용자를 복사하고 사유는 비운다")
+  void waive_charge_copiesChargeWithFullAmount() {
+    // given
+    FineLedger charge =
+        FineLedger.charge(absent(Meeting.oneTimeOf(group(FineRule.money(3000)))), CHARGED_AT);
+
+    // when
+    FineLedger waive = FineLedger.waive(charge, RECORDED_AT);
+
+    // then
+    assertThat(waive.getType()).isEqualTo(FineLedgerType.WAIVE);
+    assertThat(waive.getAmount()).isEqualTo(6000L);
+    assertThat(waive.getRefLedger()).isSameAs(charge);
+    assertThat(waive.getReason()).isNull();
+    assertThat(waive.getGroup()).isSameAs(charge.getGroup());
+    assertThat(waive.getMeeting()).isSameAs(charge.getMeeting());
+    assertThat(waive.getAttendance()).isSameAs(charge.getAttendance());
+    assertThat(waive.getUser()).isSameAs(charge.getUser());
+    assertThat(waive.getCreatedAt()).isEqualTo(RECORDED_AT);
+    assertThat(charge.getType()).isEqualTo(FineLedgerType.CHARGE);
+    assertThat(charge.getAmount()).isEqualTo(6000L);
+  }
+
+  @Test
+  @DisplayName("벌칙(TEXT) 회차의 CHARGE(금액 0)도 면제할 수 있고 면제 금액은 0이다")
+  void waive_textCharge_zeroAmount() {
+    // given
+    FineLedger charge =
+        FineLedger.charge(
+            lateArrived(Meeting.oneTimeOf(group(FineRule.text("커피 사기")))), CHARGED_AT);
+
+    // when
+    FineLedger waive = FineLedger.waive(charge, RECORDED_AT);
+
+    // then
+    assertThat(waive.getType()).isEqualTo(FineLedgerType.WAIVE);
+    assertThat(waive.getAmount()).isZero();
+  }
+
+  @Test
+  @DisplayName("WAIVE 행은 다시 면제할 수 없다: INVALID_STATE")
+  void waive_waiveRow_rejectedWithInvalidState() {
+    // given
+    FineLedger charge =
+        FineLedger.charge(lateArrived(Meeting.oneTimeOf(group(FineRule.money(3000)))), CHARGED_AT);
+    FineLedger waive = FineLedger.waive(charge, RECORDED_AT);
+
+    // when & then
+    assertThatThrownBy(() -> FineLedger.waive(waive, RECORDED_AT))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+  }
+
+  @Test
+  @DisplayName("PAYMENT 행은 면제할 수 없다: INVALID_STATE")
+  void waive_paymentRow_rejectedWithInvalidState() {
+    // given
+    FineLedger payment =
+        FineLedger.payment(group(FineRule.money(3000)), User.create("멤버"), 1000, RECORDED_AT);
+
+    // when & then
+    assertThatThrownBy(() -> FineLedger.waive(payment, RECORDED_AT))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+  }
+
+  // ---- 납부 ----
+
+  @Test
+  @DisplayName("납부는 회차·참석 행·원래 행 없이 사용자와 금액만 가진 PAYMENT다")
+  void payment_recordsAmountWithoutMeetingOrRef() {
+    // given
+    MeetingGroup group = group(FineRule.money(3000));
+    User user = User.create("멤버");
+
+    // when
+    FineLedger payment = FineLedger.payment(group, user, 1, RECORDED_AT);
+
+    // then
+    assertThat(payment.getType()).isEqualTo(FineLedgerType.PAYMENT);
+    assertThat(payment.getAmount()).isEqualTo(1L);
+    assertThat(payment.getUser()).isSameAs(user);
+    assertThat(payment.getGroup()).isSameAs(group);
+    assertThat(payment.getMeeting()).isNull();
+    assertThat(payment.getAttendance()).isNull();
+    assertThat(payment.getRefLedger()).isNull();
+    assertThat(payment.getReason()).isNull();
+    assertThat(payment.getCreatedAt()).isEqualTo(RECORDED_AT);
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {0, -1})
+  @DisplayName("납부 금액이 1원 미만이면 만들지 않는다")
+  void payment_amountBelowOne_throws(long amount) {
+    // given
+    MeetingGroup group = group(FineRule.money(3000));
+
+    // when & then
+    assertThatThrownBy(() -> FineLedger.payment(group, User.create("멤버"), amount, RECORDED_AT))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }
