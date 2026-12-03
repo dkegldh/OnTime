@@ -227,4 +227,43 @@ class MeetingTest {
         .isEqualTo(ErrorCode.INVALID_STATE);
     assertThat(meeting.getStatus()).isEqualTo(MeetingStatus.CLOSED);
   }
+
+  // ---- 빠지기 마감 ----
+
+  // 약속 2026-12-04T10:00:00Z 의 빠지기 마감은 24시간 전인 2026-12-03T10:00:00Z (손으로 계산한 상수)
+  private static final Instant EXCUSE_DEADLINE = Instant.parse("2026-12-03T10:00:00Z");
+
+  @Test
+  @DisplayName("빠지기 마감은 약속 24시간 전이다")
+  void excuseDeadline_is24HoursBeforeMeeting() {
+    // when
+    Instant deadline = Meeting.oneTimeOf(group(FineRule.money(3000))).excuseDeadline();
+
+    // then
+    assertThat(deadline).isEqualTo(EXCUSE_DEADLINE);
+  }
+
+  @Test
+  @DisplayName("빠지기 마감 1마이크로초 전에는 마감 전이고, 마감 정각부터 마감이 지난 것이다")
+  void isExcuseClosedAt_closesExactlyAtDeadline() {
+    // given
+    Meeting meeting = Meeting.oneTimeOf(group(FineRule.money(3000)));
+
+    // when & then
+    assertThat(meeting.isExcuseClosedAt(EXCUSE_DEADLINE.minusNanos(1_000))).isFalse();
+    assertThat(meeting.isExcuseClosedAt(EXCUSE_DEADLINE)).isTrue();
+    assertThat(meeting.isExcuseClosedAt(EXCUSE_DEADLINE.plusNanos(1_000))).isTrue();
+  }
+
+  @Test
+  @DisplayName("쿼리용 마감 상한(meeting_at <= now + 24h)은 엔티티 판정과 같은 경계다: 마감 정각엔 포함, 1마이크로초 전엔 제외")
+  void excuseClosedMeetingAtOrBefore_matchesIsExcuseClosedAt() {
+    // given: 마감 정각과 그 1마이크로초 전의 서버 시각
+    Instant atDeadline = EXCUSE_DEADLINE;
+    Instant justBefore = EXCUSE_DEADLINE.minusNanos(1_000);
+
+    // when & then: 상한이 약속 시각과 같으면(meeting_at <= 상한) 마감이 지난 것으로 걸린다
+    assertThat(Meeting.excuseClosedMeetingAtOrBefore(atDeadline)).isEqualTo(MEETING_AT);
+    assertThat(Meeting.excuseClosedMeetingAtOrBefore(justBefore)).isBefore(MEETING_AT);
+  }
 }

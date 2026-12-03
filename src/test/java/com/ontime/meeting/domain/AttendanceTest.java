@@ -610,4 +610,56 @@ class AttendanceTest {
         attendance, OPENS_AT.minusSeconds(1), LAT_201M, PLACE_LNG, ErrorCode.MEETING_NOT_OPEN);
     assertNotArrived(attendance, AttendanceStatus.READY);
   }
+
+  // ---- 빠지기 ----
+
+  // 약속 2026-12-04T10:00:00Z 의 빠지기 마감(24시간 전). 이 시각 정각부터 빠질 수 없다.
+  private static final Instant EXCUSE_DEADLINE = Instant.parse("2026-12-03T10:00:00Z");
+
+  @Test
+  @DisplayName("빠지기 마감 1마이크로초 전에 READY를 빠지기 처리하면 EXCUSED가 되고 출발/도착 시각은 비어 있다")
+  void excuse_readyJustBeforeDeadline_becomesExcused() {
+    // given
+    Attendance attendance = readyAttendance();
+
+    // when
+    attendance.excuse(EXCUSE_DEADLINE.minusNanos(1_000));
+
+    // then
+    assertThat(attendance.getStatus()).isEqualTo(AttendanceStatus.EXCUSED);
+    assertThat(attendance.getDepartedAt()).isNull();
+    assertThat(attendance.getArrivedAt()).isNull();
+  }
+
+  @Test
+  @DisplayName("빠지기 마감 정각에는 EXCUSE_DEADLINE_PASSED로 거절되고 READY 그대로다")
+  void excuse_atDeadline_rejectedWithDeadlinePassed() {
+    // given
+    Attendance attendance = readyAttendance();
+
+    // when & then
+    assertThatThrownBy(() -> attendance.excuse(EXCUSE_DEADLINE))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.EXCUSE_DEADLINE_PASSED);
+    assertUnchangedReady(attendance);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = AttendanceStatus.class,
+      names = {"MOVING", "ARRIVED", "LATE", "LATE_ARRIVED", "ABSENT", "EXCUSED"})
+  @DisplayName("READY가 아니면 마감 전이어도 INVALID_STATE로 거절되고 상태가 바뀌지 않는다")
+  void excuse_notReady_rejectedWithInvalidState(AttendanceStatus status) {
+    // given
+    Attendance attendance = readyAttendance();
+    ReflectionTestUtils.setField(attendance, "status", status);
+
+    // when & then: 마감 한참 전이라 시간이 아니라 상태 때문에 거절된다
+    assertThatThrownBy(() -> attendance.excuse(EXCUSE_DEADLINE.minusSeconds(3600)))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.INVALID_STATE);
+    assertThat(attendance.getStatus()).isEqualTo(status);
+  }
 }
