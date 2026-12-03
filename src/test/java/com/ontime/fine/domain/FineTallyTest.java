@@ -17,8 +17,8 @@ class FineTallyTest {
     FineTally tally = new FineTally();
 
     // when
-    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.MONEY, 2, 6000);
-    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.MONEY, 1, 6000);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.MONEY, false, 2, 6000);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.MONEY, false, 1, 6000);
 
     // then
     assertThat(tally.lateCount()).isEqualTo(2);
@@ -35,8 +35,8 @@ class FineTallyTest {
     FineTally tally = new FineTally();
 
     // when
-    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.TEXT, 2, 0);
-    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.TEXT, 1, 0);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.TEXT, false, 2, 0);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.TEXT, false, 1, 0);
 
     // then
     assertThat(tally.penaltyCount()).isEqualTo(4);
@@ -52,7 +52,7 @@ class FineTallyTest {
     FineTally tally = new FineTally();
 
     // when
-    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.TEXT, 1, 0);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.TEXT, false, 1, 0);
 
     // then
     assertThat(tally.penaltyCount()).isEqualTo(2);
@@ -65,8 +65,8 @@ class FineTallyTest {
     FineTally tally = new FineTally();
 
     // when
-    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.MONEY, 1, 6000);
-    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.TEXT, 1, 0);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.MONEY, false, 1, 6000);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.TEXT, false, 1, 0);
 
     // then
     assertThat(tally.penaltyCount()).isEqualTo(1);
@@ -82,10 +82,10 @@ class FineTallyTest {
     FineTally tally = new FineTally();
 
     // when
-    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.MONEY, 1, 3000);
-    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.MONEY, 1, 6000);
-    tally.add(FineLedgerType.WAIVE, null, FineType.MONEY, 1, 3000);
-    tally.add(FineLedgerType.PAYMENT, null, null, 1, 2000);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.LATE, FineType.MONEY, false, 1, 3000);
+    tally.add(FineLedgerType.CHARGE, ChargeReason.ABSENT, FineType.MONEY, false, 1, 6000);
+    tally.add(FineLedgerType.WAIVE, null, FineType.MONEY, false, 1, 3000);
+    tally.add(FineLedgerType.PAYMENT, null, null, false, 1, 2000);
 
     // then
     assertThat(tally.waivedAmount()).isEqualTo(3000);
@@ -101,8 +101,8 @@ class FineTallyTest {
     FineTally tally = new FineTally();
 
     // when
-    tally.add(FineLedgerType.WAIVE, null, FineType.TEXT, 1, 0);
-    tally.add(FineLedgerType.PAYMENT, null, null, 1, 1000);
+    tally.add(FineLedgerType.WAIVE, null, FineType.TEXT, false, 1, 0);
+    tally.add(FineLedgerType.PAYMENT, null, null, false, 1, 1000);
 
     // then
     assertThat(tally.lateCount()).isZero();
@@ -134,7 +134,7 @@ class FineTallyTest {
     FineTally tally = new FineTally();
 
     // when, then
-    assertThatThrownBy(() -> tally.add(FineLedgerType.CHARGE, null, FineType.MONEY, 1, 3000))
+    assertThatThrownBy(() -> tally.add(FineLedgerType.CHARGE, null, FineType.MONEY, false, 1, 3000))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("사유가 없는 CHARGE");
     assertThat(tally.chargedAmount()).isZero();

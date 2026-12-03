@@ -283,7 +283,7 @@ class FineControllerTest {
   }
 
   @Test
-  @DisplayName("잔액은 부과 − 면제 − 납부로 계산한다: 9,000 − 3,000 − 2,000 = 4,000")
+  @DisplayName("잔액은 부과 − 면제 − 납부로 계산한다: 9,000 − 3,000 − 2,000 = 4,000. 면제된 지각은 횟수에서 빠진다")
   void summary_balance_subtractsWaiveAndPayment() throws Exception {
     // given
     Long lateId = chargeLate(group, member);
@@ -298,7 +298,7 @@ class FineControllerTest {
         .andExpect(jsonPath("$.members[1].waivedAmount").value(3000))
         .andExpect(jsonPath("$.members[1].paidAmount").value(2000))
         .andExpect(jsonPath("$.members[1].balance").value(4000))
-        .andExpect(jsonPath("$.members[1].lateCount").value(1))
+        .andExpect(jsonPath("$.members[1].lateCount").value(0))
         .andExpect(jsonPath("$.members[1].absentCount").value(1));
   }
 
