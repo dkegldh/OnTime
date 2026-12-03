@@ -243,31 +243,36 @@ class ExcuseRequestConcurrencyTest {
     CountDownLatch approved = new CountDownLatch(1);
     CountDownLatch commitApprove = new CountDownLatch(1);
     ExecutorService executor = Executors.newSingleThreadExecutor();
-    Future<Object> approve =
-        executor.submit(
-            () -> {
-              try {
-                transactionTemplate.executeWithoutResult(
-                    s -> {
-                      excuseRequestService.approve(ownerId, requestId);
-                      approved.countDown();
-                      try {
-                        commitApprove.await(10, TimeUnit.SECONDS);
-                      } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                      }
-                    });
-                return null;
-              } catch (Exception e) {
-                return e;
-              }
-            });
-    approved.await(10, TimeUnit.SECONDS);
-    competitor.run();
-    commitApprove.countDown();
-    Object result = approve.get(10, TimeUnit.SECONDS);
-    executor.shutdown();
-    return result;
+    try {
+      Future<Object> approve =
+          executor.submit(
+              () -> {
+                try {
+                  transactionTemplate.executeWithoutResult(
+                      s -> {
+                        excuseRequestService.approve(ownerId, requestId);
+                        approved.countDown();
+                        try {
+                          commitApprove.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                      });
+                  return null;
+                } catch (Exception e) {
+                  return e;
+                }
+              });
+      // 전제: 승인이 예외 없이 상태를 바꾸고, 커밋 전에 멈춰 있다
+      assertThat(approved.await(10, TimeUnit.SECONDS)).as("승인이 커밋 전 지점에 도달").isTrue();
+      assertThat(approve.isDone()).as("승인 트랜잭션이 아직 끝나지 않음").isFalse();
+      competitor.run();
+      commitApprove.countDown();
+      return approve.get(10, TimeUnit.SECONDS);
+    } finally {
+      commitApprove.countDown();
+      executor.shutdownNow();
+    }
   }
 
   private String requestStatusOf(Long requestId) {
@@ -307,6 +312,25 @@ class ExcuseRequestConcurrencyTest {
     assertThat(result).isInstanceOf(ObjectOptimisticLockingFailureException.class);
     assertThat(requestStatusOf(requestId)).isEqualTo("REJECTED");
     assertThat(attendanceStatusOf(guestId)).isEqualTo("READY");
+  }
+
+  @Test
+  @DisplayName("승인이 PENDING을 읽은 뒤 신청자의 그룹 나가기가 먼저 커밋되면, 승인은 @Version 충돌(409 CONCURRENT_UPDATE)로 실패하고 신청과 참석 행이 남지 않는다")
+  void approve_leaveCommitsAfterApproveLoaded_optimisticLockFailure() throws Exception {
+    // given
+    Long requestId = excuseRequestService.request(guestId, meetingId, null).id();
+
+    // when: 나가기가 참석 행을 지우면 CASCADE 로 신청도 지워져, 승인의 UPDATE 가 0행이 된다
+    Object result =
+        approveAfterCompetitorCommits(requestId, () -> groupMemberService.leave(guestId, groupId));
+
+    // then
+    assertThat(result).isInstanceOf(ObjectOptimisticLockingFailureException.class);
+    assertThat(requestCount()).isZero();
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from attendances where user_id = ?", Long.class, guestId))
+        .isZero();
   }
 
   @Test
