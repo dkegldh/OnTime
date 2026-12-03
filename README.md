@@ -42,6 +42,7 @@ erDiagram
     meetings ||--o{ fine_ledger : "부과"
     attendances ||--o{ fine_ledger : "원장 (CHARGE는 0..1)"
     users ||--o{ fine_ledger : "벌금"
+    attendances ||--o{ excuse_requests : "빠지기 신청 (PENDING은 0..1)"
 
     users {
         BIGINT id PK
@@ -137,6 +138,16 @@ erDiagram
         BIGINT ref_ledger_id FK "WAIVE가 면제하는 행 (Phase 5)"
         TIMESTAMPTZ created_at "부과를 판정한 서버 시각"
     }
+    excuse_requests {
+        BIGINT id PK
+        BIGINT attendance_id FK "ON DELETE CASCADE"
+        VARCHAR status "PENDING | APPROVED | REJECTED | CANCELED"
+        VARCHAR reason "선택, 최대 100자"
+        TIMESTAMPTZ decided_at "승인·거절·취소한 서버 시각"
+        BIGINT version "낙관적 락"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
 ```
 
 ### users, social_accounts
@@ -218,6 +229,23 @@ erDiagram
   - 약속시간 + `absent_after_minutes` 정각부터 `LATE → ABSENT`. `READY/MOVING` 은 한 번의 실행에서 LATE를 거쳐 ABSENT가 됩니다(중간 LATE는 같은 트랜잭션 안이라 저장되지 않음).
   - 이미 끝난 상태(`ARRIVED`, `LATE_ARRIVED`, `ABSENT`, `EXCUSED`)는 바꾸지 않습니다.
 - 지각/결석 벌금은 결과가 확정된 행에 스케줄러가 부과합니다. 아래 `fine_ledger` 참고.
+
+### excuse_requests
+
+- 미리 빠지기 신청입니다. 멤버가 신청하고 방장이 승인하면 참석 행이 `READY → EXCUSED` 가 됩니다. 빠진 행은 지각/결석 판정과 벌금 부과에서 빠집니다(스케줄러는 `EXCUSED` 를 바꾸지 않음).
+- **빠지기 마감** = 약속 시각 − 24시간(회차의 `meeting_at` 기준). 마감 **정각부터** 신청·승인·거절·취소를 모두 `409 EXCUSE_DEADLINE_PASSED` 로 거절합니다(`!now.isBefore(마감)`, 다른 경계와 같은 규칙).
+  - 마감 계산은 `Meeting.isExcuseClosedAt(now)` 한 곳에 있습니다. 조회 쿼리는 같은 경계를 `meeting_at <= now + 24h` 로 바꿔 쓰며, 이 값은 `Meeting.excuseClosedMeetingAtOrBefore(now)` 로 계산해 파라미터로 넘깁니다(규칙이 SQL에 따로 생기지 않게).
+- `status`
+  - `PENDING`: **방장이 처리하지 않은 신청**입니다. "아직 승인할 수 있음"이라는 뜻이 아닙니다.
+  - `APPROVED`, `REJECTED`, `CANCELED`(신청자 취소): 처리된 신청. `decided_at` 에 처리한 서버 시각을 기록합니다.
+  - **만료는 저장하지 않습니다.** `PENDING` 이고 서버 시각이 마감 이후면 응답에서 `EXPIRED` 로 보여줍니다. 스케줄러로 저장해도 실행 간격(1분)만큼의 틈은 남아 시각 검사가 어차피 필요하고, 경계에서 승인·취소와 스케줄러가 부딪히는 경우만 늘기 때문입니다. (저장된 상태 + 서버 시각으로 지금 상태를 판정하는 것은 도착의 지각 판정, "시작 전 회차"와 같은 방식)
+- 승인은 신청 `PENDING → APPROVED` 와 참석 `READY → EXCUSED` 를 한 트랜잭션에서 바꿉니다. 참석 전이 검사는 `Attendance.excuse(now)` 에 있습니다. 방장은 자기 신청도 승인할 수 있습니다.
+- 승인된 신청은 취소할 수 없습니다. (빠지기 철회는 범위 밖)
+- 부분 유니크 인덱스 `uk_excuse_requests_pending_attendance` = `(attendance_id) WHERE status = 'PENDING'`: 참석 행당 대기 신청은 하나입니다. 거절·취소된 신청은 남기고 다시 신청할 수 있습니다. 같은 참석 행의 신청이 동시에 와도 하나만 저장되고, 나머지는 `409 EXCUSE_ALREADY_REQUESTED` 입니다. (`db/after-hibernate-ddl.sql`)
+- CHECK `chk_excuse_requests_decided`: `PENDING` 이면 `decided_at` 이 없고, 처리된 신청이면 있습니다.
+- `attendance_id` FK `fk_excuse_requests_attendance` 는 `ON DELETE CASCADE` 입니다. 그룹을 나가 시작 전 회차의 참석 행을 지우면(벌크 삭제라 JPA cascade가 동작하지 않음) 신청도 DB가 함께 지웁니다.
+  - 신청 검사 뒤 나가기가 먼저 커밋되면 신청 저장이 FK 위반으로 실패하고 `403 NOT_GROUP_MEMBER` 로 응답합니다. 신청이 먼저 커밋되면 나가기가 기다렸다가 신청까지 지웁니다.
+- `version`: 승인·거절·취소가 동시에 커밋되면 나중 쪽이 `409 CONCURRENT_UPDATE` 로 실패합니다. 신청 상태와 참석 상태는 항상 맞습니다(`APPROVED`+`EXCUSED` 또는 `CANCELED`/`REJECTED`+`READY`).
 
 ### 지각/결석 스케줄러
 
@@ -675,6 +703,69 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | `INVALID_STATE` | 409 | 출발: READY가 아님(이미 출발 등), 약속시간 + 유예 이후(정각 포함). 도착: READY/MOVING/LATE가 아님(이미 도착, 결석, 빠지기), 약속시간 + `absent_after_minutes` 이후(정각 포함). 공통: 이 회차에 내 참석 행이 없음(시작 뒤 참여) |
 | `ARRIVE_TOO_FAR` | 400 | 도착: 약속 장소와의 거리가 `arrival_radius_m` 보다 멂 |
 | `CONCURRENT_UPDATE` | 409 | 출발/도착: 같은 참석 행을 다른 요청이 먼저 바꿈 (`@Version` 충돌) |
+
+### 빠지기
+
+| 메서드 | 경로 | 설명 | 성공 |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/meetings/{meetingId}/excuse-requests` | 빠지기 신청 (참석 행이 있는 멤버, 방장 포함) | `201` |
+| `DELETE` | `/api/v1/meetings/{meetingId}/excuse-requests/me` | 내 대기 신청 취소 (`CANCELED`) | `204` |
+| `POST` | `/api/v1/excuse-requests/{requestId}/approve` | 승인 (방장만, 자기 신청 포함). 신청자 참석 상태 `READY → EXCUSED` | `200` |
+| `POST` | `/api/v1/excuse-requests/{requestId}/reject` | 거절 (방장만). 참석 상태는 그대로 | `200` |
+| `GET` | `/api/v1/meeting-groups/{groupId}/excuse-requests?status=&cursor=&size=` | 그룹의 신청 목록 (그룹 멤버 누구나, id 내림차순) | `200` |
+
+- 생성 응답에 `Location` 헤더는 없습니다(신청 단건 조회 API가 없음).
+- 시각은 모두 서버 시각입니다. 마감(약속 24시간 전) 정각부터 네 동작 모두 거절합니다.
+
+#### 신청 요청
+
+본문은 생략할 수 있습니다. `reason` 은 선택이고 보낸 값 그대로(앞뒤 공백 포함) 최대 100자입니다. 앞뒤 공백을 지워 저장하고, 지운 뒤 비었으면 `null` 로 저장합니다.
+
+```json
+{ "reason": "출장이 잡혔어요" }
+```
+
+#### 응답 (신청, 승인, 거절, 목록 항목)
+
+- `status`: `PENDING`, `APPROVED`, `REJECTED`, `CANCELED`, `EXPIRED`. `EXPIRED` 는 처리되지 않은 채 마감이 지난 신청으로, 서버 시각으로 계산한 값입니다(DB에는 `PENDING`).
+- `deadlineAt`: 빠지기 마감(약속 24시간 전). `decidedAt`: 처리한 시각, 처리되지 않았으면 `null`.
+
+```json
+{
+  "id": 3,
+  "meetingId": 7,
+  "meetingAt": "2026-12-04T10:00:00Z",
+  "userId": 11,
+  "nickname": "손님",
+  "profileImageUrl": null,
+  "status": "PENDING",
+  "reason": "출장이 잡혔어요",
+  "deadlineAt": "2026-12-03T10:00:00Z",
+  "createdAt": "2026-11-30T03:00:00Z",
+  "decidedAt": null
+}
+```
+
+#### 목록
+
+`size` 는 1~50, 기본 20입니다. 커서는 신청 `id` 입니다. `status` 를 주면 응답 상태로 거릅니다: `PENDING` 은 마감 전인 대기 신청만, `EXPIRED` 는 마감이 지난 대기 신청만입니다. 응답은 `{ "items": [...], "nextCursor": ..., "hasNext": ... }` 입니다.
+
+#### 에러
+
+| 코드 | 상태 | 언제 |
+| --- | --- | --- |
+| `MEETING_NOT_FOUND` | 404 | 신청/취소: 없는 회차, 삭제된 그룹의 회차 |
+| `GROUP_NOT_FOUND` | 404 | 목록: 없거나 삭제된 그룹 |
+| `EXCUSE_REQUEST_NOT_FOUND` | 404 | 승인/거절: 없는 신청, 삭제된 그룹의 신청. 취소: 내 대기 신청이 없음(승인·거절된 신청 포함) |
+| `NOT_GROUP_MEMBER` | 403 | 모두: 그룹 멤버가 아님 (신청 저장 직전에 그룹을 나간 경우 포함) |
+| `OWNER_ONLY` | 403 | 승인/거절: 방장이 아닌 일반 멤버 (자기 신청이어도) |
+| `INVALID_STATE` | 409 | 신청: 이 회차에 내 참석 행이 없음(시작 뒤 참여), 참석 상태가 READY가 아님(이미 빠짐 등). 승인/거절: 대기 신청이 아님(이미 처리됨) |
+| `EXCUSE_DEADLINE_PASSED` | 409 | 신청/취소/승인/거절: 약속 24시간 전 이후(정각 포함) |
+| `EXCUSE_ALREADY_REQUESTED` | 409 | 신청: 이미 대기 신청이 있음 (동시 요청 포함) |
+| `CONCURRENT_UPDATE` | 409 | 취소/승인/거절: 같은 신청이나 참석 행을 다른 요청이 먼저 바꿈. 승인/거절 도중 신청자가 그룹을 나가 신청이 지워진 경우도 포함 |
+| `VALIDATION_FAILED` | 400 | 신청: `reason` 100자 초과. 목록: 없는 `status` 값, `size` 가 1~50 밖 |
+
+검사 순서: 신청은 `MEETING_NOT_FOUND` → `NOT_GROUP_MEMBER` → `INVALID_STATE`(참석 행 없음, READY 아님) → `EXCUSE_DEADLINE_PASSED` → `EXCUSE_ALREADY_REQUESTED`. 취소는 `MEETING_NOT_FOUND` → `NOT_GROUP_MEMBER` → `EXCUSE_REQUEST_NOT_FOUND` → `EXCUSE_DEADLINE_PASSED`. 승인·거절은 `EXCUSE_REQUEST_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` → `INVALID_STATE` → `EXCUSE_DEADLINE_PASSED`. 거절된 요청은 신청과 참석 행을 바꾸지 않습니다.
 
 ### 벌금
 

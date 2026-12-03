@@ -62,7 +62,7 @@ public class Attendance extends BaseTimeEntity {
 
   private Instant arrivedAt;
 
-  /** 도착 버튼과 지각 스케줄러가 같은 행을 동시에 바꿀 수 있어 낙관적 락을 쓴다. */
+  /** 도착 버튼, 지각 스케줄러, 빠지기 승인이 같은 행을 동시에 바꿀 수 있어 낙관적 락을 쓴다. */
   @Version private long version;
 
   private Attendance(Meeting meeting, User user) {
@@ -127,6 +127,22 @@ public class Attendance extends BaseTimeEntity {
     boolean late = status == AttendanceStatus.LATE || meeting.isLateAt(now);
     this.status = late ? AttendanceStatus.LATE_ARRIVED : AttendanceStatus.ARRIVED;
     this.arrivedAt = now;
+  }
+
+  /**
+   * 빠지기: {@code READY → EXCUSED}. 방장이 빠지기 신청을 승인할 때 부른다. 빠진 행은 지각/결석 판정과 벌금 부과에서 빠진다.
+   *
+   * <p>READY가 아니면 {@code INVALID_STATE}, 빠지기 마감(약속 24시간 전)이 지났으면(정각 포함) {@code
+   * EXCUSE_DEADLINE_PASSED}.
+   */
+  public void excuse(Instant now) {
+    if (status != AttendanceStatus.READY) {
+      throw new BusinessException(ErrorCode.INVALID_STATE);
+    }
+    if (meeting.isExcuseClosedAt(now)) {
+      throw new BusinessException(ErrorCode.EXCUSE_DEADLINE_PASSED);
+    }
+    this.status = AttendanceStatus.EXCUSED;
   }
 
   /**

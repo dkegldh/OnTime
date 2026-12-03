@@ -6,3 +6,8 @@
 CREATE UNIQUE INDEX IF NOT EXISTS uk_fine_ledger_charge_attendance
     ON fine_ledger (attendance_id)
     WHERE type = 'CHARGE';
+
+-- 빠지기 신청: 참석 행당 대기(PENDING) 신청 1개. 거절·취소된 신청은 남기고 다시 신청할 수 있다.
+CREATE UNIQUE INDEX IF NOT EXISTS uk_excuse_requests_pending_attendance
+    ON excuse_requests (attendance_id)
+    WHERE status = 'PENDING';

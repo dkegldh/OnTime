@@ -52,6 +52,9 @@ public class Meeting extends BaseTimeEntity {
   /** 출발/도착 버튼은 약속 이 시간 전부터 누를 수 있다. */
   public static final Duration BUTTON_OPEN_BEFORE = Duration.ofHours(3);
 
+  /** 빠지기 신청·승인·거절·취소는 약속 이 시간 전 정각 전까지만 할 수 있다. */
+  public static final Duration EXCUSE_DEADLINE_BEFORE = Duration.ofHours(24);
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
@@ -99,6 +102,30 @@ public class Meeting extends BaseTimeEntity {
   /** 출발/도착 버튼을 누를 수 있는 시각인지. 약속 3시간 전 정각부터 열린다. */
   public boolean isButtonOpenAt(Instant now) {
     return !now.isBefore(meetingAt.minus(BUTTON_OPEN_BEFORE));
+  }
+
+  /** 빠지기 마감 시각: 약속 24시간 전. 이 시각 정각부터 빠지기 신청·승인·거절·취소를 받지 않는다. */
+  public Instant excuseDeadline() {
+    return meetingAt.minus(EXCUSE_DEADLINE_BEFORE);
+  }
+
+  /**
+   * 빠지기 마감이 지났는지. 마감(약속 24시간 전) 정각부터 지난 것이다.
+   *
+   * <p>조회 쿼리는 같은 판정을 {@link #excuseClosedMeetingAtOrBefore} 로 바꿔 쓴다. 둘은 반드시 같은 경계여야 한다.
+   */
+  public boolean isExcuseClosedAt(Instant now) {
+    return !now.isBefore(excuseDeadline());
+  }
+
+  /**
+   * 서버 시각 {@code now} 에 빠지기 마감이 지난 회차의 약속 시각 상한. {@code meeting_at <= 이 값} 이면 마감이 지났다.
+   *
+   * <p>{@code !now.isBefore(meetingAt − 24h)} ⇔ {@code meetingAt <= now + 24h} 이므로 {@link #isExcuseClosedAt}
+   * 과 같은 경계다. 마감 판정을 SQL 조건으로 옮길 때 이 값을 파라미터로 넘겨, 규칙이 두 곳에 생기지 않게 한다.
+   */
+  public static Instant excuseClosedMeetingAtOrBefore(Instant now) {
+    return now.plus(EXCUSE_DEADLINE_BEFORE);
   }
 
   /** 약속시간 + 유예시간. 회차에 복사된 유예시간을 쓴다. */
