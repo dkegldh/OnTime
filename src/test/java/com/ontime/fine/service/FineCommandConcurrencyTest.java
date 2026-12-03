@@ -479,6 +479,100 @@ class FineCommandConcurrencyTest {
     }
   }
 
+  @Test
+  @DisplayName("권한 검사 뒤 잠금을 기다리는 사이 그룹이 삭제되면 GROUP_NOT_FOUND로 거절되고 원장이 늘지 않는다")
+  void waive_groupDeletedWhileWaitingForLock_groupNotFound() throws Exception {
+    // given: 그룹 삭제 트랜잭션이 그룹 행을 고치고 커밋 전에 멈춘다 (아직 커밋 전이라 권한 검사는 통과한다)
+    Long lateId = chargeLate();
+    CountDownLatch deleted = new CountDownLatch(1);
+    CountDownLatch commitDelete = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> delete =
+          executor.submit(
+              () ->
+                  transactionTemplate.executeWithoutResult(
+                      s -> {
+                        jdbcTemplate.update(
+                            "update meeting_groups set deleted_at = ? where id = ?",
+                            java.sql.Timestamp.from(MutableClockConfig.NOW),
+                            group.getId());
+                        deleted.countDown();
+                        try {
+                          commitDelete.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+      assertThat(deleted.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // when: 면제는 권한 검사를 통과하고 그룹 잠금에서 기다린다
+      Future<Object> waive =
+          executor.submit(
+              () -> {
+                try {
+                  return fineCommandService.waive(owner.getId(), group.getId(), lateId);
+                } catch (Exception e) {
+                  return e;
+                }
+              });
+      awaitBlockedSession();
+      assertThat(waive.isDone()).isFalse();
+      commitDelete.countDown();
+      delete.get(10, TimeUnit.SECONDS);
+      Object result = waive.get(10, TimeUnit.SECONDS);
+
+      // then: 잠금이 풀린 뒤 삭제된 행은 deleted_at 조건에서 빠진다
+      assertThat(result)
+          .isInstanceOf(BusinessException.class)
+          .extracting("errorCode")
+          .isEqualTo(ErrorCode.GROUP_NOT_FOUND);
+      assertThat(countOf("WAIVE")).isZero();
+    } finally {
+      commitDelete.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  @DisplayName("면제·납부가 그룹 잠금을 쥔 동안에도 같은 그룹의 회차 생성과 CHARGE 저장(스케줄러 경로)은 기다리지 않는다 (FOR NO KEY UPDATE)")
+  void charge_doesNotWaitForGroupLock() throws Exception {
+    // given: 납부 트랜잭션이 그룹 잠금을 쥐고 커밋 전에 멈춘다
+    chargeLate();
+    CountDownLatch recorded = new CountDownLatch(1);
+    CountDownLatch commitPayment = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> payment =
+          executor.submit(
+              () ->
+                  transactionTemplate.executeWithoutResult(
+                      s -> {
+                        fineCommandService.recordPayment(
+                            owner.getId(), group.getId(), member.getId(), 1000);
+                        recorded.countDown();
+                        try {
+                          commitPayment.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+      assertThat(recorded.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // when: 같은 그룹을 참조하는 회차·참석 행·CHARGE 를 저장한다
+      Future<Long> charge = executor.submit(this::chargeAbsent);
+
+      // then: 납부가 커밋하기 전에 끝난다
+      assertThat(charge.get(5, TimeUnit.SECONDS)).isNotNull();
+      commitPayment.countDown();
+      payment.get(10, TimeUnit.SECONDS);
+      assertThat(countOf("CHARGE")).isEqualTo(2);
+    } finally {
+      commitPayment.countDown();
+      executor.shutdownNow();
+    }
+  }
+
   /** 다른 트랜잭션의 행 잠금을 기다리는 DB 세션이 생길 때까지 기다린다. */
   private void awaitBlockedSession() throws InterruptedException {
     for (int i = 0; i < 500; i++) {
