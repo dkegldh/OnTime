@@ -139,10 +139,27 @@ class UpdateMeetingGroupRequestTest {
   }
 
   @Test
-  @DisplayName("앞뒤 공백이 있어도 글자가 있으면 통과하고, 생략(null)도 통과한다")
-  void isNameNotBlank_textOrNull_true() {
+  @DisplayName("이름에 앞뒤 공백이 있어도 글자가 있으면 통과한다")
+  void isNameNotBlank_textWithSpaces_true() {
     assertThat(UpdateMeetingGroupRequest.nameOnly(" 모임 ").isNameNotBlank()).isTrue();
+  }
+
+  @Test
+  @DisplayName("이름을 생략(null)하면 공백 검사를 통과한다")
+  void isNameNotBlank_null_true() {
     assertThat(UpdateMeetingGroupRequest.nameOnly(null).isNameNotBlank()).isTrue();
+  }
+
+  @Test
+  @DisplayName("장소 이름에 앞뒤 공백이 있어도 글자가 있으면 통과한다")
+  void isPlaceNameNotBlank_textWithSpaces_true() {
+    assertThat(place(" 역삼역 ", null, null).isPlaceNameNotBlank()).isTrue();
+  }
+
+  @Test
+  @DisplayName("장소 이름을 생략(null)하면 공백 검사를 통과한다")
+  void isPlaceNameNotBlank_null_true() {
+    assertThat(place(null, 37.5, 127.0).isPlaceNameNotBlank()).isTrue();
   }
 
   // ---- 장소 ----

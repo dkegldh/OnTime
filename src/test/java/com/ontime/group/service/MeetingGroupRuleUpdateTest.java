@@ -469,7 +469,8 @@ class MeetingGroupRuleUpdateTest {
   @Test
   @DisplayName("규칙 수정이 커밋되기 전에 삭제가 먼저 커밋되면, 규칙 수정이 낙관적 락으로 실패하고 회차 스냅샷 변경도 롤백된다")
   void update_deleteCommitsFirst_updateFailsAndMeetingRolledBack() throws Exception {
-    // given: 규칙 수정 트랜잭션이 그룹을 읽고 회차 스냅샷까지 바꾼 채 커밋하지 않았다
+    // given: 규칙 수정 트랜잭션이 그룹을 읽고 회차 스냅샷까지 바꾼 채 커밋하지 않았다.
+    // 그룹 행 UPDATE 는 커밋 때 나가므로(벌크 UPDATE 가 flush 하지 않음) 삭제가 그룹 행 잠금에 막히지 않는다.
     Meeting meeting = saveOneTimeMeeting();
     Long groupId = groupIdOf(meeting);
     CountDownLatch updated = new CountDownLatch(1);
@@ -512,7 +513,8 @@ class MeetingGroupRuleUpdateTest {
   @Test
   @DisplayName("규칙 수정이 커밋되기 전에 이름 수정이 먼저 커밋되면, 규칙 수정이 낙관적 락으로 실패하고 회차 스냅샷 변경도 롤백된다")
   void update_renameCommitsFirst_ruleUpdateFailsAndMeetingRolledBack() throws Exception {
-    // given: 규칙 수정 트랜잭션이 그룹을 읽고 회차 스냅샷까지 바꾼 채 커밋하지 않았다
+    // given: 규칙 수정 트랜잭션이 그룹을 읽고 회차 스냅샷까지 바꾼 채 커밋하지 않았다.
+    // 그룹 행 UPDATE 는 커밋 때 나가므로(벌크 UPDATE 가 flush 하지 않음) 이름 수정이 그룹 행 잠금에 막히지 않는다.
     Meeting meeting = saveOneTimeMeeting();
     Long groupId = groupIdOf(meeting);
     CountDownLatch updated = new CountDownLatch(1);
