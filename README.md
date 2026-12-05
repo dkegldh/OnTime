@@ -177,7 +177,7 @@ erDiagram
 | `arrival_radius_m` | 50~1000m |
 | `fine_type`, `fine_amount`, `penalty_text` | `MONEY` 면 `fine_amount` 1~1,000,000원 필수, `penalty_text` 는 저장하지 않습니다. `TEXT` 면 `penalty_text` 필수(최대 100자), `fine_amount = 0` 입니다. |
 | `version` | `@Version` 낙관적 락. 이름 수정과 삭제가 동시에 커밋되면 나중 쪽이 `409 CONCURRENT_UPDATE` 로 실패합니다. (없으면 수정 쪽 UPDATE가 `deleted_at` 을 null로 되돌릴 수 있음) |
-| `deleted_at` | 삭제는 soft delete 입니다. 이후 벌금 원장(append-only)이 그룹을 참조하므로 행을 지우지 않습니다. 삭제된 그룹은 모든 조회에서 없는 그룹으로 취급합니다. |
+| `deleted_at` | 삭제는 soft delete 입니다. 이후 벌금 원장(append-only)이 그룹을 참조하므로 행을 지우지 않습니다. 삭제된 그룹은 모든 조회에서 없는 그룹으로 취급합니다. 진행 중인 회차(`meetings` 참고)가 있으면 삭제를 `409 GROUP_HAS_ONGOING_MEETING` 으로 거절합니다. |
 
 ### group_members
 
@@ -206,6 +206,10 @@ erDiagram
 - 장소, 유예/결석/반경, 벌금 규칙은 그룹 값을 **복사**해 둡니다(스냅샷). 그룹 규칙 수정(Phase 5)은 SCHEDULED 회차에만 반영합니다.
 - `status`: 만들 때는 `SCHEDULED` 입니다. 지각/결석 스케줄러가 약속 시각 정각부터 `ONGOING`, 결석 시각(약속시간 + `absent_after_minutes`) 정각부터 `CLOSED` 로 바꿉니다. 그 밖의 전이는 없습니다(`INVALID_STATE`). 아래 "지각/결석 스케줄러" 참고.
 - **시작 전 회차**: `status = SCHEDULED` 이고 `meeting_at` 이 서버 시각보다 뒤인 회차. 약속 시각 정각부터는 시작한 회차입니다.
+- **진행 중인 회차**: 시작했고 아직 `CLOSED` 가 아닌 회차. `status = ONGOING` 이거나, `status = SCHEDULED` 이고 `meeting_at <= 서버 시각` 인 회차(스케줄러가 아직 시작 처리하지 않음)입니다. 결석 시각이 지나도 스케줄러가 벌금을 부과하고 `CLOSED` 로 바꾸기 전까지는 진행 중입니다.
+  - 그룹 삭제는 진행 중인 회차가 있으면 거절합니다(#36). 삭제된 그룹의 회차는 스케줄러가 처리하지 않으므로, 약속 도중에 지우면 확정 전 결석 벌금을 피할 수 있기 때문입니다.
+  - 시작 처리 전의 `SCHEDULED` 회차도 약속 시각으로 판단하므로, 삭제 판정은 스케줄러의 진행 여부에 좌우되지 않고 스케줄러가 쥔 회차 잠금을 기다리지도 않습니다. (스케줄러가 시작 처리를 커밋하기 전이어도 거절)
+  - 판정은 삭제 요청의 서버 시각 하나로 합니다. 약속 시각 전에 판정해 허용된 삭제는 시작 전 취소로 보고, 커밋까지 사이에 약속 시각이 지나도 되돌리지 않습니다. 이 사이는 `deleted_at` UPDATE가 그룹 행 잠금(면제·납부의 `FOR NO KEY UPDATE` 등)을 기다리는 시간만큼 길어질 수 있습니다. 그동안 스케줄러가 회차를 `ONGOING` 으로 바꾸면(삭제가 커밋 전이라 `deleted_at` 이 null로 보임), 삭제가 커밋된 뒤 그 회차는 `ONGOING` 으로 남고 더는 처리되지 않습니다. 결과는 시작 전 취소와 같습니다.
 - `(group_id, id)` 인덱스: 그룹의 회차 목록 조회용
 - `(status, meeting_at)` 인덱스: 스케줄러의 처리 대상 회차 조회용
 - 그룹을 삭제(soft delete)해도 회차 행은 남지만, 조회에서는 없는 회차로 취급합니다.
@@ -272,7 +276,7 @@ erDiagram
   - 벌칙(TEXT) 그룹은 `amount = 0` 으로 기록해 횟수를 셉니다. 2배를 금액으로 나타낼 수 없으므로 요약에서 결석 1건을 벌칙 2회로 환산합니다. (예: 지각 2회 + 결석 1회 → 벌칙 4회)
   - `created_at` 은 auditing 대신 부과를 판정한 서버 시각입니다. `updated_at` 은 없습니다.
   - 그룹을 나간 멤버도 이미 시작한 회차의 참석 행이 남아 있으면 부과됩니다.
-  - 삭제된 그룹의 회차는 스케줄러가 처리하지 않으므로 삭제 뒤에는 부과하지 않습니다. 삭제 전에 기록된 행은 남습니다. (한계: 진행 중인 회차의 그룹을 지우면 확정 전 결석 벌금을 피할 수 있음. #36 "진행 중인 회차가 있으면 그룹 삭제 거절"에서 다룸)
+  - 삭제된 그룹의 회차는 스케줄러가 처리하지 않으므로 삭제 뒤에는 부과하지 않습니다. 삭제 전에 기록된 행은 남습니다. 진행 중인 회차가 있으면 그룹 삭제를 거절하므로(#36), 시작한 회차는 `CLOSED` 까지 처리되어 확정 행이 모두 부과된 뒤에야 그룹을 지울 수 있습니다.
 - 중복 부과 방지 (이중 방어)
   - 애플리케이션: 이미 CHARGE가 있는 참석 행을 거릅니다.
   - DB: 부분 유니크 인덱스 `uk_fine_ledger_charge_attendance` = `(attendance_id) WHERE type = 'CHARGE'`. 검사와 저장 사이의 경합으로 겹치면 나중 저장이 거절되고 그 회차 트랜잭션이 롤백됩니다.
@@ -542,8 +546,9 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | `NOT_GROUP_MEMBER` | 403 | 상세/수정/삭제: 그룹 멤버가 아님 |
 | `OWNER_ONLY` | 403 | 수정/삭제: 방장이 아닌 일반 멤버 |
 | `CONCURRENT_UPDATE` | 409 | 수정/삭제: 같은 그룹을 다른 요청이 먼저 바꿈. 다시 시도 |
+| `GROUP_HAS_ONGOING_MEETING` | 409 | 삭제: 진행 중인 회차(시작했고 아직 `CLOSED` 가 아님)가 있음. 회차가 끝난 뒤 다시 시도 |
 
-검사 순서는 `GROUP_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` 입니다. 거절된 요청은 그룹을 바꾸지 않습니다.
+검사 순서는 `GROUP_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` (→ 삭제는 `GROUP_HAS_ONGOING_MEETING`) 입니다. 거절된 요청은 그룹을 바꾸지 않습니다.
 
 ### 그룹 참여
 
