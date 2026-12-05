@@ -80,6 +80,15 @@ public class MeetingService {
     attendanceRepository.deleteUpcoming(groupId, userId, MeetingStatus.SCHEDULED, now);
   }
 
+  /**
+   * 그룹에 진행 중인 회차(시작했고 아직 CLOSED가 아닌 회차)가 있는지. 그룹 삭제가 확정 전 벌금을 피하는 데 쓰이지 않도록 group
+   * 서비스가 삭제 전에 호출한다.
+   */
+  public boolean hasMeetingInProgress(Long groupId, Instant now) {
+    return meetingRepository.existsInProgress(
+        groupId, MeetingStatus.ONGOING, MeetingStatus.SCHEDULED, now);
+  }
+
   /** 그룹의 회차 목록. 그룹이 없거나 삭제됐으면 {@code GROUP_NOT_FOUND}, 멤버가 아니면 {@code NOT_GROUP_MEMBER}. */
   public CursorResponse<MeetingSummary> list(Long userId, Long groupId, Long cursor, int size) {
     groupMembershipReader.getMembership(userId, groupId);

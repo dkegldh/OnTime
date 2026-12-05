@@ -1,6 +1,8 @@
 package com.ontime.group.service;
 
 import com.ontime.global.common.CursorResponse;
+import com.ontime.global.error.BusinessException;
+import com.ontime.global.error.ErrorCode;
 import com.ontime.group.domain.GroupMember;
 import com.ontime.group.domain.MeetingGroup;
 import com.ontime.group.dto.CreateMeetingGroupRequest;
@@ -92,11 +94,26 @@ public class MeetingGroupService {
     return MeetingGroupResponse.of(membership);
   }
 
-  /** 그룹을 soft delete 한다. 방장만 할 수 있다. */
+  /**
+   * 그룹을 soft delete 한다. 방장만 할 수 있다.
+   *
+   * <p>진행 중인 회차(시작했고 아직 CLOSED가 아닌 회차)가 있으면 {@code GROUP_HAS_ONGOING_MEETING}. 삭제된 그룹의 회차는
+   * 스케줄러가 처리하지 않으므로, 약속 도중에 지우면 확정 전 결석 벌금을 피할 수 있기 때문이다. 회차는 결석 시각 정각 뒤 스케줄러가
+   * 벌금을 부과하고 CLOSED로 바꾼 뒤에 삭제할 수 있다.
+   *
+   * <p>판정은 요청의 서버 시각 하나로 한다. 약속 시각 전에 판정해 허용된 삭제는 시작 전 취소로 보고, 커밋까지 사이에 약속 시각이
+   * 지나도 거절하지 않는다. {@code deleted_at} UPDATE 는 커밋 때 나가므로 그룹 행 잠금(면제·납부의 {@code FOR NO KEY
+   * UPDATE})을 기다리는 동안 이 사이가 길어질 수 있다. 그 사이 스케줄러가 시작 처리한 회차는 삭제 커밋 뒤 ONGOING 으로 남고 더는
+   * 처리되지 않는다(시작 전 취소와 같은 결과).
+   */
   @Transactional
   public void delete(Long userId, Long groupId) {
+    Instant now = Instant.now(clock);
     GroupMember membership = groupMembershipReader.getMembership(userId, groupId);
     membership.validateOwner();
-    membership.getGroup().delete(Instant.now(clock));
+    if (meetingService.hasMeetingInProgress(groupId, now)) {
+      throw new BusinessException(ErrorCode.GROUP_HAS_ONGOING_MEETING);
+    }
+    membership.getGroup().delete(now);
   }
 }

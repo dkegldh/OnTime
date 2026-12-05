@@ -37,6 +37,26 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
       @Param("status") MeetingStatus status,
       @Param("now") Instant now);
 
+  /**
+   * 그룹에 진행 중인 회차가 있는지. "진행 중" = 시작했고(약속 일시가 {@code now} 와 같거나 앞섬) 아직 CLOSED가 아닌 회차, 곧
+   * CLOSED도 아니고 {@link #findUpcoming} 의 "시작 전"도 아닌 회차다.
+   *
+   * <p>스케줄러가 아직 ONGOING으로 바꾸지 않은 SCHEDULED 회차도 약속 일시로 판단해 포함한다. 그래서 결과가 스케줄러의 진행
+   * 여부(커밋 전인 시작 처리 포함)에 좌우되지 않는다. ONGOING은 약속 일시와 관계없이 포함한다.
+   */
+  @Query(
+      """
+      select case when count(m) > 0 then true else false end
+      from Meeting m
+      where m.group.id = :groupId
+        and (m.status = :ongoing or (m.status = :scheduled and m.meetingAt <= :now))
+      """)
+  boolean existsInProgress(
+      @Param("groupId") Long groupId,
+      @Param("ongoing") MeetingStatus ongoing,
+      @Param("scheduled") MeetingStatus scheduled,
+      @Param("now") Instant now);
+
   /** 그룹의 회차를 id 오름차순으로 {@code cursor} 다음부터 조회한다. 요청자의 참석 상태를 같이 담는다. */
   @Query(
       """
