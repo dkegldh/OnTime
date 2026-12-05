@@ -3,7 +3,10 @@ package com.ontime.meeting.service;
 import com.ontime.global.common.CursorResponse;
 import com.ontime.global.error.BusinessException;
 import com.ontime.global.error.ErrorCode;
+import com.ontime.group.domain.ArrivalRule;
+import com.ontime.group.domain.FineRule;
 import com.ontime.group.domain.MeetingGroup;
+import com.ontime.group.domain.Place;
 import com.ontime.group.service.GroupMembershipReader;
 import com.ontime.meeting.domain.Attendance;
 import com.ontime.meeting.domain.Meeting;
@@ -78,6 +81,35 @@ public class MeetingService {
   @Transactional
   public void removeFromUpcomingMeetings(Long groupId, Long userId, Instant now) {
     attendanceRepository.deleteUpcoming(groupId, userId, MeetingStatus.SCHEDULED, now);
+  }
+
+  /**
+   * 그룹의 바뀐 장소·규칙을 시작 전 회차(SCHEDULED 이고 약속 일시가 {@code now} 보다 뒤)의 스냅샷에 복사한다. 이미 시작한 회차
+   * (진행 중, CLOSED)는 바꾸지 않는다. group 서비스가 그룹 규칙을 바꾼 트랜잭션 안에서 호출한다.
+   *
+   * <p>스케줄러의 회차 시작과 동시에 일어나도 커밋된 {@code status} 로 다시 확인한다({@link
+   * MeetingRepository#updateUpcomingRules}).
+   *
+   * @return 바꾼 회차 수
+   */
+  @Transactional
+  public int applyRulesToUpcomingMeetings(MeetingGroup group, Instant now) {
+    Place place = group.getPlace();
+    ArrivalRule arrivalRule = group.getArrivalRule();
+    FineRule fineRule = group.getFineRule();
+    return meetingRepository.updateUpcomingRules(
+        group.getId(),
+        MeetingStatus.SCHEDULED,
+        now,
+        place.getName(),
+        place.getLatitude(),
+        place.getLongitude(),
+        arrivalRule.getGraceMinutes(),
+        arrivalRule.getAbsentAfterMinutes(),
+        arrivalRule.getArrivalRadiusM(),
+        fineRule.getFineType(),
+        fineRule.getFineAmount(),
+        fineRule.getPenaltyText());
   }
 
   /**

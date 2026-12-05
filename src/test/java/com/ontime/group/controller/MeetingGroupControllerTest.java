@@ -15,11 +15,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.ontime.TestcontainersConfiguration;
 import com.ontime.global.auth.jwt.JwtProvider;
+import com.ontime.group.domain.ArrivalRule;
+import com.ontime.group.domain.FineRule;
+import com.ontime.group.domain.FineType;
 import com.ontime.group.domain.GroupMember;
 import com.ontime.group.domain.GroupRole;
 import com.ontime.group.domain.MeetingGroup;
+import com.ontime.group.domain.Place;
 import com.ontime.group.repository.GroupMemberRepository;
 import com.ontime.group.repository.MeetingGroupRepository;
+import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
 import com.ontime.user.domain.User;
@@ -678,6 +683,223 @@ class MeetingGroupControllerTest {
 
   static Stream<String> invalidNames() {
     return Stream.of("가".repeat(31), "   ");
+  }
+
+  // ---- 규칙 수정 (#57) ----
+
+  private ResultActions patchGroup(Long userId, Long groupId, Map<String, Object> body)
+      throws Exception {
+    return mockMvc.perform(
+        patch(BASE + "/" + groupId)
+            .header(HttpHeaders.AUTHORIZATION, bearer(userId))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(objectMapper.writeValueAsString(body)));
+  }
+
+  private static Map<String, Object> body(Object... keyValues) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    for (int i = 0; i < keyValues.length; i += 2) {
+      body.put((String) keyValues[i], keyValues[i + 1]);
+    }
+    return body;
+  }
+
+  /** 그룹의 유일한 회차(일회성, 2026-12-04 19:00 KST, 서버 시각 뒤라 시작 전). */
+  private Meeting findMeetingOf(Long groupId) {
+    return meetingRepository.findAll().stream()
+        .filter(m -> m.getGroup().getId().equals(groupId))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  /** 그룹과 회차 스냅샷이 생성 때 규칙(강남역 11번 출구, 5/60/200, MONEY 3,000원) 그대로인지. */
+  private void assertRulesUnchanged(Long groupId) {
+    MeetingGroup group = findGroup(groupId);
+    Meeting meeting = findMeetingOf(groupId);
+    assertThat(group.getName()).isEqualTo("금요일 모임");
+    for (Place place : List.of(group.getPlace(), meeting.getPlace())) {
+      assertThat(place.getName()).isEqualTo("강남역 11번 출구");
+      assertThat(place.getLatitude()).isEqualTo(37.4979);
+      assertThat(place.getLongitude()).isEqualTo(127.0276);
+    }
+    for (ArrivalRule rule : List.of(group.getArrivalRule(), meeting.getArrivalRule())) {
+      assertThat(rule.getGraceMinutes()).isEqualTo(5);
+      assertThat(rule.getAbsentAfterMinutes()).isEqualTo(60);
+      assertThat(rule.getArrivalRadiusM()).isEqualTo(200);
+    }
+    for (FineRule rule : List.of(group.getFineRule(), meeting.getFineRule())) {
+      assertThat(rule.getFineType()).isEqualTo(FineType.MONEY);
+      assertThat(rule.getFineAmount()).isEqualTo(3000L);
+      assertThat(rule.getPenaltyText()).isNull();
+    }
+  }
+
+  @Test
+  @DisplayName("방장이 일부 규칙만 보내면 보낸 값만 바뀌고, 시작 전 회차 스냅샷에도 반영된다")
+  void update_partialRules_changesOnlySentFieldsAndUpcomingMeeting() throws Exception {
+    // given
+    Long groupId = createGroup(ownerId);
+
+    // when: 이름, 좌표, 결석 판정 시간, 벌금 종류는 보내지 않는다
+    ResultActions result =
+        patchGroup(
+            ownerId,
+            groupId,
+            body("placeName", "역삼역 3번 출구", "graceMinutes", 10, "arrivalRadiusM", 300,
+                "fineAmount", 5000));
+
+    // then
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.name").value("금요일 모임"))
+        .andExpect(jsonPath("$.placeName").value("역삼역 3번 출구"))
+        .andExpect(jsonPath("$.latitude").value(37.4979))
+        .andExpect(jsonPath("$.graceMinutes").value(10))
+        .andExpect(jsonPath("$.absentAfterMinutes").value(60))
+        .andExpect(jsonPath("$.arrivalRadiusM").value(300))
+        .andExpect(jsonPath("$.fineType").value("MONEY"))
+        .andExpect(jsonPath("$.fineAmount").value(5000));
+    Meeting meeting = findMeetingOf(groupId);
+    assertThat(meeting.getPlace().getName()).isEqualTo("역삼역 3번 출구");
+    assertThat(meeting.getPlace().getLatitude()).isEqualTo(37.4979);
+    assertThat(meeting.getArrivalRule().getGraceMinutes()).isEqualTo(10);
+    assertThat(meeting.getArrivalRule().getAbsentAfterMinutes()).isEqualTo(60);
+    assertThat(meeting.getArrivalRule().getArrivalRadiusM()).isEqualTo(300);
+    assertThat(meeting.getFineRule().getFineAmount()).isEqualTo(5000L);
+    assertThat(findGroup(groupId).getArrivalRule().getGraceMinutes()).isEqualTo(10);
+  }
+
+  @Test
+  @DisplayName("벌금 종류를 TEXT로 바꾸면 그룹과 시작 전 회차의 금액이 0, 벌칙 문구가 저장된다")
+  void update_moneyToText_savesTextAndZeroAmount() throws Exception {
+    // given
+    Long groupId = createGroup(ownerId);
+
+    // when
+    ResultActions result =
+        patchGroup(ownerId, groupId, body("fineType", "TEXT", "penaltyText", "커피 사기"));
+
+    // then
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.fineType").value("TEXT"))
+        .andExpect(jsonPath("$.fineAmount").value(0))
+        .andExpect(jsonPath("$.penaltyText").value("커피 사기"));
+    FineRule meetingRule = findMeetingOf(groupId).getFineRule();
+    assertThat(meetingRule.getFineType()).isEqualTo(FineType.TEXT);
+    assertThat(meetingRule.getFineAmount()).isZero();
+    assertThat(meetingRule.getPenaltyText()).isEqualTo("커피 사기");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("ruleValuesAtBoundary")
+  @DisplayName("규칙 값이 허용 범위 끝이면 수정되고, 응답과 시작 전 회차에 보낸 값이 들어간다")
+  void update_ruleAtBoundary_ok(String caseName, Map<String, Object> request) throws Exception {
+    // given
+    Long groupId = createGroup(ownerId);
+
+    // when
+    ResultActions result = patchGroup(ownerId, groupId, request);
+
+    // then
+    result.andExpect(status().isOk());
+    for (Map.Entry<String, Object> sent : request.entrySet()) {
+      result.andExpect(jsonPath("$." + sent.getKey()).value(sent.getValue()));
+    }
+    Meeting meeting = findMeetingOf(groupId);
+    Map<String, Object> snapshot = new LinkedHashMap<>();
+    snapshot.put("placeName", meeting.getPlace().getName());
+    snapshot.put("latitude", meeting.getPlace().getLatitude());
+    snapshot.put("longitude", meeting.getPlace().getLongitude());
+    snapshot.put("graceMinutes", meeting.getArrivalRule().getGraceMinutes());
+    snapshot.put("absentAfterMinutes", meeting.getArrivalRule().getAbsentAfterMinutes());
+    snapshot.put("arrivalRadiusM", meeting.getArrivalRule().getArrivalRadiusM());
+    snapshot.put("fineType", meeting.getFineRule().getFineType().name());
+    snapshot.put("fineAmount", meeting.getFineRule().getFineAmount());
+    for (Map.Entry<String, Object> sent : request.entrySet()) {
+      assertThat(String.valueOf(snapshot.get(sent.getKey())))
+          .as(sent.getKey())
+          .isEqualTo(String.valueOf(sent.getValue()));
+    }
+  }
+
+  static Stream<Arguments> ruleValuesAtBoundary() {
+    return Stream.of(
+        Arguments.of("유예 0분", body("graceMinutes", 0)),
+        Arguments.of("유예 59분 (현재 결석 판정 60분보다 1분 짧음)", body("graceMinutes", 59)),
+        Arguments.of("유예 60분 + 결석 판정 61분", body("graceMinutes", 60, "absentAfterMinutes", 61)),
+        Arguments.of("결석 판정 6분 (현재 유예 5분보다 1분 김)", body("absentAfterMinutes", 6)),
+        Arguments.of("결석 판정 180분", body("absentAfterMinutes", 180)),
+        Arguments.of("반경 50m", body("arrivalRadiusM", 50)),
+        Arguments.of("반경 1000m", body("arrivalRadiusM", 1000)),
+        Arguments.of("위도 90, 경도 -180", body("latitude", 90.0, "longitude", -180.0)),
+        Arguments.of("장소 이름 50자", body("placeName", "가".repeat(50))),
+        Arguments.of("벌금 1원", body("fineAmount", 1L)),
+        Arguments.of("벌금 1,000,000원", body("fineAmount", 1_000_000L)),
+        Arguments.of("지금과 같은 벌금 종류만 (MONEY)", body("fineType", "MONEY")));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidRuleUpdates")
+  @DisplayName("잘못된 수정 요청은 VALIDATION_FAILED로 거절되고 그룹과 회차가 그대로다")
+  void update_invalidRules_rejectedAndUnchanged(String caseName, Map<String, Object> request)
+      throws Exception {
+    // given
+    Long groupId = createGroup(ownerId);
+
+    // when
+    ResultActions result = patchGroup(ownerId, groupId, request);
+
+    // then
+    result
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    assertRulesUnchanged(groupId);
+  }
+
+  static Stream<Arguments> invalidRuleUpdates() {
+    return Stream.of(
+        Arguments.of("빈 본문", body()),
+        Arguments.of("모든 값이 null", body("name", null, "graceMinutes", null)),
+        Arguments.of("위도만", body("latitude", 37.5)),
+        Arguments.of("경도만", body("longitude", 127.0)),
+        Arguments.of("위도 90.1", body("latitude", 90.1, "longitude", 127.0)),
+        Arguments.of("위도 -90.1", body("latitude", -90.1, "longitude", 127.0)),
+        Arguments.of("경도 180.1", body("latitude", 37.5, "longitude", 180.1)),
+        Arguments.of("경도 -180.1", body("latitude", 37.5, "longitude", -180.1)),
+        Arguments.of("이름 공백뿐", body("name", "   ")),
+        Arguments.of("이름 유니코드 공백뿐 (U+2003)", body("name", "\u2003")),
+        Arguments.of("장소 이름 공백뿐", body("placeName", "   ")),
+        Arguments.of("장소 이름 51자", body("placeName", "가".repeat(51))),
+        Arguments.of("유예 -1분", body("graceMinutes", -1)),
+        Arguments.of("유예 61분", body("graceMinutes", 61)),
+        Arguments.of("결석 판정 181분", body("absentAfterMinutes", 181)),
+        Arguments.of("반경 49m", body("arrivalRadiusM", 49)),
+        Arguments.of("반경 1001m", body("arrivalRadiusM", 1001)),
+        Arguments.of("유예 60분 (현재 결석 판정 60분과 같음)", body("graceMinutes", 60)),
+        Arguments.of("결석 판정 5분 (현재 유예 5분과 같음)", body("absentAfterMinutes", 5)),
+        Arguments.of(
+            "이름과 함께 보낸 잘못된 규칙 (이름도 바뀌지 않음)",
+            body("name", "토요일 모임", "graceMinutes", 60)),
+        Arguments.of("벌금 0원", body("fineAmount", 0)),
+        Arguments.of("벌금 1,000,001원", body("fineAmount", 1_000_001)),
+        Arguments.of("TEXT로 바꾸며 벌칙 문구 없음", body("fineType", "TEXT")),
+        Arguments.of("TEXT로 바꾸며 벌칙 문구 101자", body("fineType", "TEXT", "penaltyText", "가".repeat(101))));
+  }
+
+  @Test
+  @DisplayName("일반 멤버가 규칙을 바꾸면 403 OWNER_ONLY로 거절되고 그룹과 회차가 그대로다")
+  void update_plainMemberChangesRules_forbiddenAndUnchanged() throws Exception {
+    // given
+    Long groupId = createGroup(ownerId);
+    addPlainMember(groupId, otherId);
+
+    // when
+    ResultActions result = patchGroup(otherId, groupId, body("graceMinutes", 10));
+
+    // then
+    result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OWNER_ONLY"));
+    assertRulesUnchanged(groupId);
   }
 
   // ---- 삭제 ----

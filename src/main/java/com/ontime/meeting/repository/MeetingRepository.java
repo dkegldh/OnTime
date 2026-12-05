@@ -1,5 +1,6 @@
 package com.ontime.meeting.repository;
 
+import com.ontime.group.domain.FineType;
 import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.MeetingSummary;
@@ -11,6 +12,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -23,7 +25,8 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
   /**
    * 그룹의 아직 시작하지 않은 회차. "시작 전" = SCHEDULED 이고 약속 일시가 {@code now} 보다 뒤 (정각부터는 시작).
    *
-   * <p>{@link AttendanceRepository#deleteUpcoming} 의 서브쿼리와 반드시 같은 조건이어야 한다.
+   * <p>{@link AttendanceRepository#deleteUpcoming} 의 서브쿼리, {@link #updateUpcomingRules} 와 반드시 같은 조건이어야
+   * 한다.
    */
   @Query(
       """
@@ -36,6 +39,49 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
       @Param("groupId") Long groupId,
       @Param("status") MeetingStatus status,
       @Param("now") Instant now);
+
+  /**
+   * 그룹의 시작 전 회차의 장소·규칙 스냅샷을 바꾼다. 조건은 {@link #findUpcoming} 과 같다.
+   *
+   * <p>회차를 읽어 엔티티로 고치지 않고 조건부 벌크 UPDATE 로 한다. 지각/결석 스케줄러가 회차 행을 잠그고 ONGOING 으로 바꾸는 중이면
+   * 이 UPDATE 는 그 커밋을 기다렸다가 커밋된 행으로 {@code status} 조건을 다시 확인하므로(PostgreSQL READ COMMITTED), 그 사이
+   * 시작한 회차는 바뀌지 않는다. 엔티티로 고치면 id 만으로 UPDATE 해 시작한 회차의 스냅샷(과 {@code status})을 덮어쓴다.
+   *
+   * <p>영속성 컨텍스트를 거치지 않으므로, 같은 트랜잭션에서 이미 읽은 회차 엔티티에는 반영되지 않는다.
+   *
+   * @return 바꾼 회차 수
+   */
+  @Modifying
+  @Query(
+      """
+      update Meeting m
+      set m.place.name = :placeName,
+          m.place.latitude = :latitude,
+          m.place.longitude = :longitude,
+          m.arrivalRule.graceMinutes = :graceMinutes,
+          m.arrivalRule.absentAfterMinutes = :absentAfterMinutes,
+          m.arrivalRule.arrivalRadiusM = :arrivalRadiusM,
+          m.fineRule.fineType = :fineType,
+          m.fineRule.fineAmount = :fineAmount,
+          m.fineRule.penaltyText = :penaltyText,
+          m.updatedAt = :now
+      where m.group.id = :groupId
+        and m.status = :status
+        and m.meetingAt > :now
+      """)
+  int updateUpcomingRules(
+      @Param("groupId") Long groupId,
+      @Param("status") MeetingStatus status,
+      @Param("now") Instant now,
+      @Param("placeName") String placeName,
+      @Param("latitude") double latitude,
+      @Param("longitude") double longitude,
+      @Param("graceMinutes") int graceMinutes,
+      @Param("absentAfterMinutes") int absentAfterMinutes,
+      @Param("arrivalRadiusM") int arrivalRadiusM,
+      @Param("fineType") FineType fineType,
+      @Param("fineAmount") long fineAmount,
+      @Param("penaltyText") String penaltyText);
 
   /**
    * 그룹에 진행 중인 회차가 있는지. "진행 중" = 시작했고(약속 일시가 {@code now} 와 같거나 앞섬) 아직 CLOSED가 아닌 회차, 곧

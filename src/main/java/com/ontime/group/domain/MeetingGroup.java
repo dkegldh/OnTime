@@ -88,8 +88,8 @@ public class MeetingGroup extends BaseTimeEntity {
   private Instant deletedAt;
 
   /**
-   * 낙관적 락. 이름 수정과 삭제가 동시에 커밋되면, 먼저 읽은 상태로 전체 컬럼을 UPDATE 하는 쪽이 {@code deleted_at} 을
-   * 되돌리는 lost update가 생기므로 나중에 커밋하는 쪽을 실패시킨다.
+   * 낙관적 락. 수정(이름·규칙)과 삭제가 동시에 커밋되면, 먼저 읽은 상태로 전체 컬럼을 UPDATE 하는 쪽이 {@code deleted_at}
+   * 이나 다른 수정을 되돌리는 lost update가 생기므로 나중에 커밋하는 쪽을 실패시킨다.
    */
   @Version private long version;
 
@@ -219,6 +219,17 @@ public class MeetingGroup extends BaseTimeEntity {
 
   public void rename(String name) {
     this.name = name;
+  }
+
+  /**
+   * 장소, 지각/결석 규칙, 벌금 규칙을 바꾼다. 그룹 값만 바꾸며, 회차 스냅샷 반영은 시작 전 회차에만 따로 한다.
+   *
+   * <p>만나는 시각·날짜·요일은 회차의 약속 일시를 다시 만들어야 하므로 여기서 바꾸지 않는다.
+   */
+  public void changeRules(Place place, ArrivalRule arrivalRule, FineRule fineRule) {
+    this.place = place;
+    this.arrivalRule = arrivalRule;
+    this.fineRule = fineRule;
   }
 
   /** soft delete. 이미 삭제된 그룹은 조회 단계에서 걸러지므로 여기서 다시 검사하지 않는다. */

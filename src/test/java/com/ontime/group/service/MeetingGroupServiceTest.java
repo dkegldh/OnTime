@@ -290,7 +290,7 @@ class MeetingGroupServiceTest {
 
     // when
     MeetingGroupResponse response =
-        service.update(USER_ID, GROUP_ID, new UpdateMeetingGroupRequest("토요일 모임"));
+        service.update(USER_ID, GROUP_ID, UpdateMeetingGroupRequest.nameOnly("토요일 모임"));
 
     // then
     assertThat(group.getName()).isEqualTo("토요일 모임");
@@ -303,7 +303,7 @@ class MeetingGroupServiceTest {
     // given
     MeetingGroup group = group();
     givenNonMember(group);
-    UpdateMeetingGroupRequest request = new UpdateMeetingGroupRequest("토요일 모임");
+    UpdateMeetingGroupRequest request = UpdateMeetingGroupRequest.nameOnly("토요일 모임");
 
     // when & then
     assertThatThrownBy(() -> service.update(USER_ID, GROUP_ID, request))
@@ -319,7 +319,7 @@ class MeetingGroupServiceTest {
     // given
     MeetingGroup group = group();
     givenPlainMember(group);
-    UpdateMeetingGroupRequest request = new UpdateMeetingGroupRequest("토요일 모임");
+    UpdateMeetingGroupRequest request = UpdateMeetingGroupRequest.nameOnly("토요일 모임");
 
     // when & then
     assertThatThrownBy(() -> service.update(USER_ID, GROUP_ID, request))
@@ -327,6 +327,90 @@ class MeetingGroupServiceTest {
         .extracting("errorCode")
         .isEqualTo(ErrorCode.OWNER_ONLY);
     assertThat(group.getName()).isEqualTo("금요일 모임");
+  }
+
+  @Test
+  @DisplayName("방장이 이름만 바꾸면 회차 스냅샷 반영을 호출하지 않는다")
+  void update_nameOnly_doesNotTouchMeetings() {
+    // given
+    MeetingGroup group = group();
+    givenOwner(group);
+
+    // when
+    service.update(USER_ID, GROUP_ID, UpdateMeetingGroupRequest.nameOnly("토요일 모임"));
+
+    // then
+    assertThat(group.getName()).isEqualTo("토요일 모임");
+    assertThat(group.getPlace().getName()).isEqualTo("강남역");
+    assertThat(group.getArrivalRule().getGraceMinutes()).isEqualTo(5);
+    assertThat(group.getFineRule().getFineAmount()).isEqualTo(3000L);
+    verify(meetingService, never()).applyRulesToUpcomingMeetings(any(), any());
+  }
+
+  @Test
+  @DisplayName("방장이 규칙을 바꾸면 그룹 규칙이 바뀌고, 요청의 서버 시각으로 시작 전 회차에 반영한다")
+  void update_ownerChangesRules_changesGroupAndAppliesWithServerTime() {
+    // given
+    MeetingGroup group = group();
+    givenOwner(group);
+    UpdateMeetingGroupRequest request =
+        new UpdateMeetingGroupRequest(
+            "토요일 모임", "역삼역", 37.5006, 127.0364, 10, null, 300, FineType.TEXT, null, "커피 사기");
+
+    // when
+    MeetingGroupResponse response = service.update(USER_ID, GROUP_ID, request);
+
+    // then
+    assertThat(group.getName()).isEqualTo("토요일 모임");
+    assertThat(group.getPlace().getName()).isEqualTo("역삼역");
+    assertThat(group.getPlace().getLatitude()).isEqualTo(37.5006);
+    assertThat(group.getArrivalRule().getGraceMinutes()).isEqualTo(10);
+    assertThat(group.getArrivalRule().getAbsentAfterMinutes()).isEqualTo(60);
+    assertThat(group.getArrivalRule().getArrivalRadiusM()).isEqualTo(300);
+    assertThat(group.getFineRule().getFineType()).isEqualTo(FineType.TEXT);
+    assertThat(group.getFineRule().getFineAmount()).isZero();
+    assertThat(response.penaltyText()).isEqualTo("커피 사기");
+    assertThat(response.graceMinutes()).isEqualTo(10);
+    verify(meetingService).applyRulesToUpcomingMeetings(group, NOW);
+  }
+
+  @Test
+  @DisplayName("바뀐 뒤의 규칙이 어긋나면 VALIDATION_FAILED로 거절되고 이름과 규칙 모두 그대로이며 회차에 반영하지 않는다")
+  void update_mergedRuleInvalid_rejectedAndNothingChanged() {
+    // given: 결석 판정 60분인 그룹의 유예를 60분으로
+    MeetingGroup group = group();
+    givenOwner(group);
+    UpdateMeetingGroupRequest request =
+        new UpdateMeetingGroupRequest(
+            "토요일 모임", "역삼역", 37.5006, 127.0364, 60, null, null, null, null, null);
+
+    // when & then
+    assertThatThrownBy(() -> service.update(USER_ID, GROUP_ID, request))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    assertThat(group.getName()).isEqualTo("금요일 모임");
+    assertThat(group.getPlace().getName()).isEqualTo("강남역");
+    assertThat(group.getArrivalRule().getGraceMinutes()).isEqualTo(5);
+    verify(meetingService, never()).applyRulesToUpcomingMeetings(any(), any());
+  }
+
+  @Test
+  @DisplayName("일반 멤버가 규칙을 바꾸면 OWNER_ONLY로 거절되고 규칙이 그대로이며 회차에 반영하지 않는다")
+  void update_plainMemberChangesRules_rejectedAndUnchanged() {
+    // given
+    MeetingGroup group = group();
+    givenPlainMember(group);
+    UpdateMeetingGroupRequest request =
+        new UpdateMeetingGroupRequest(null, null, null, null, 10, null, null, null, null, null);
+
+    // when & then
+    assertThatThrownBy(() -> service.update(USER_ID, GROUP_ID, request))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.OWNER_ONLY);
+    assertThat(group.getArrivalRule().getGraceMinutes()).isEqualTo(5);
+    verify(meetingService, never()).applyRulesToUpcomingMeetings(any(), any());
   }
 
   @Test
