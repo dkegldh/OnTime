@@ -64,7 +64,12 @@ public class MeetingGroupController {
     return meetingGroupService.get(userId, groupId);
   }
 
-  @Operation(summary = "그룹 이름 수정", description = "방장만 할 수 있습니다.")
+  @Operation(
+      summary = "그룹 수정",
+      description =
+          "방장만 할 수 있습니다. 보낸 필드만 바꿉니다(이름, 장소, 유예/결석/반경, 벌금 규칙). 위도와 경도는 함께 보내야 합니다."
+              + " 규칙은 바뀐 뒤의 전체 값으로 검사합니다. 바뀐 장소·규칙은 시작 전 회차(약속 시각이 서버 시각보다 뒤인"
+              + " SCHEDULED)에만 반영하고, 이미 시작한 회차는 바꾸지 않습니다. 만나는 시각·날짜·요일은 바꿀 수 없습니다.")
   @PatchMapping("/{groupId}")
   public MeetingGroupResponse update(
       @Parameter(hidden = true) @LoginUser Long userId,

@@ -85,12 +85,35 @@ public class MeetingGroupService {
     return MeetingGroupResponse.of(groupMembershipReader.getMembership(userId, groupId));
   }
 
-  /** 그룹 이름을 바꾼다. 방장만 할 수 있다. */
+  /**
+   * 그룹 이름, 장소, 지각/결석 규칙, 벌금 규칙 중 보낸 값만 바꾼다. 방장만 할 수 있다.
+   *
+   * <p>규칙은 현재 값과 합친 바뀐 뒤의 전체 규칙으로 검사한다(결석 판정 시간 &gt; 유예시간, 벌금 종류별 필수값). 어긋나면 {@code
+   * VALIDATION_FAILED} 이고 아무것도 바꾸지 않는다.
+   *
+   * <p>규칙을 바꾸면 같은 트랜잭션에서 시작 전 회차(약속 시각이 요청의 서버 시각보다 뒤인 SCHEDULED)의 스냅샷에만 복사한다. 이미
+   * 시작한 회차(진행 중, CLOSED)는 지각 판정과 부과 금액이 바뀌지 않도록 그대로 둔다. 이름만 바꾸면 회차를 건드리지 않는다.
+   *
+   * <p>같은 그룹의 다른 수정·삭제와 동시에 커밋되면 그룹 {@code @Version} 으로 나중 쪽이 실패하고({@code
+   * CONCURRENT_UPDATE}), 회차 스냅샷 변경도 같이 롤백된다.
+   */
   @Transactional
   public MeetingGroupResponse update(Long userId, Long groupId, UpdateMeetingGroupRequest request) {
+    Instant now = Instant.now(clock);
     GroupMember membership = groupMembershipReader.getMembership(userId, groupId);
     membership.validateOwner();
-    membership.getGroup().rename(request.name());
+    MeetingGroup group = membership.getGroup();
+    if (request.changesRules()) {
+      // 세 값을 모두 만든(검사한) 뒤에 바꾼다.
+      group.changeRules(
+          request.toPlace(group.getPlace()),
+          request.toArrivalRule(group.getArrivalRule()),
+          request.toFineRule(group.getFineRule()));
+      meetingService.applyRulesToUpcomingMeetings(group, now);
+    }
+    if (request.name() != null) {
+      group.rename(request.name());
+    }
     return MeetingGroupResponse.of(membership);
   }
 
