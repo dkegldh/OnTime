@@ -341,6 +341,23 @@ class MeetingGroupServiceTest {
 
     // then
     assertThat(group.getDeletedAt()).isEqualTo(NOW);
+    verify(meetingService).hasMeetingInProgress(GROUP_ID, NOW);
+  }
+
+  @Test
+  @DisplayName("진행 중인 회차가 있으면 방장의 삭제도 GROUP_HAS_ONGOING_MEETING으로 거절되고 그룹이 삭제되지 않는다")
+  void delete_ownerWithMeetingInProgress_rejectedAndNotDeleted() {
+    // given
+    MeetingGroup group = group();
+    givenOwner(group);
+    given(meetingService.hasMeetingInProgress(GROUP_ID, NOW)).willReturn(true);
+
+    // when & then
+    assertThatThrownBy(() -> service.delete(USER_ID, GROUP_ID))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.GROUP_HAS_ONGOING_MEETING);
+    assertThat(group.getDeletedAt()).isNull();
   }
 
   @Test
@@ -356,6 +373,7 @@ class MeetingGroupServiceTest {
         .extracting("errorCode")
         .isEqualTo(ErrorCode.NOT_GROUP_MEMBER);
     assertThat(group.getDeletedAt()).isNull();
+    verify(meetingService, never()).hasMeetingInProgress(any(), any());
   }
 
   @Test
@@ -371,5 +389,6 @@ class MeetingGroupServiceTest {
         .extracting("errorCode")
         .isEqualTo(ErrorCode.OWNER_ONLY);
     assertThat(group.getDeletedAt()).isNull();
+    verify(meetingService, never()).hasMeetingInProgress(any(), any());
   }
 }

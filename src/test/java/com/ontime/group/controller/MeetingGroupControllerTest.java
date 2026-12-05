@@ -783,6 +783,31 @@ class MeetingGroupControllerTest {
     assertThat(findGroup(groupId).getDeletedAt()).isEqualTo(NOW);
   }
 
+  @Test
+  @DisplayName("진행 중인 회차가 있으면 삭제가 409 GROUP_HAS_ONGOING_MEETING으로 거절되고 그룹이 그대로 조회된다")
+  void delete_meetingInProgress_conflictAndNotDeleted() throws Exception {
+    // given: 그룹의 회차를 스케줄러처럼 ONGOING으로 바꿔 둔다
+    Long groupId = createGroup(ownerId);
+    transactionTemplate.executeWithoutResult(
+        s ->
+            meetingRepository.findAll().stream()
+                .filter(m -> m.getGroup().getId().equals(groupId))
+                .forEach(m -> m.start(m.getMeetingAt())));
+
+    // when
+    ResultActions result = deleteGroup(ownerId, groupId);
+
+    // then
+    result
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("GROUP_HAS_ONGOING_MEETING"))
+        .andExpect(
+            jsonPath("$.message")
+                .value("진행 중인 약속이 있어서 그룹을 삭제할 수 없어요. 약속이 끝난 뒤에 삭제해 주세요."));
+    assertThat(findGroup(groupId).getDeletedAt()).isNull();
+    getDetail(ownerId, groupId).andExpect(status().isOk());
+  }
+
   // ---- 동시 수정 (낙관적 락) ----
 
   @Test
