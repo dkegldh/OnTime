@@ -25,6 +25,8 @@ public enum ErrorCode {
   PAYMENT_EXCEEDS_BALANCE(HttpStatus.CONFLICT, "남은 벌금보다 많이 납부할 수 없어요."),
   EXCUSE_ALREADY_REQUESTED(HttpStatus.CONFLICT, "이미 빠지기를 신청했어요. 방장의 처리를 기다려 주세요."),
   ALREADY_MEMBER(HttpStatus.CONFLICT, "이미 참여한 그룹이에요."),
+  GROUP_HAS_ONGOING_MEETING(
+      HttpStatus.CONFLICT, "진행 중인 약속이 있어서 그룹을 삭제할 수 없어요. 약속이 끝난 뒤에 삭제해 주세요."),
   GROUP_NOT_FOUND(HttpStatus.NOT_FOUND, "그룹을 찾을 수 없어요."),
   MEETING_NOT_FOUND(HttpStatus.NOT_FOUND, "약속을 찾을 수 없어요."),
   MEETING_TIME_IN_PAST(HttpStatus.BAD_REQUEST, "약속 시간은 지금 이후로 정해 주세요."),
