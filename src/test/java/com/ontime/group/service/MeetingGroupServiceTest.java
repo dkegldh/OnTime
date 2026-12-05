@@ -290,7 +290,7 @@ class MeetingGroupServiceTest {
 
     // when
     MeetingGroupResponse response =
-        service.update(USER_ID, GROUP_ID, new UpdateMeetingGroupRequest("토요일 모임"));
+        service.update(USER_ID, GROUP_ID, UpdateMeetingGroupRequest.nameOnly("토요일 모임"));
 
     // then
     assertThat(group.getName()).isEqualTo("토요일 모임");
@@ -303,7 +303,7 @@ class MeetingGroupServiceTest {
     // given
     MeetingGroup group = group();
     givenNonMember(group);
-    UpdateMeetingGroupRequest request = new UpdateMeetingGroupRequest("토요일 모임");
+    UpdateMeetingGroupRequest request = UpdateMeetingGroupRequest.nameOnly("토요일 모임");
 
     // when & then
     assertThatThrownBy(() -> service.update(USER_ID, GROUP_ID, request))
@@ -319,7 +319,7 @@ class MeetingGroupServiceTest {
     // given
     MeetingGroup group = group();
     givenPlainMember(group);
-    UpdateMeetingGroupRequest request = new UpdateMeetingGroupRequest("토요일 모임");
+    UpdateMeetingGroupRequest request = UpdateMeetingGroupRequest.nameOnly("토요일 모임");
 
     // when & then
     assertThatThrownBy(() -> service.update(USER_ID, GROUP_ID, request))
