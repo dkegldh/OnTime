@@ -340,7 +340,10 @@ class MeetingGroupServiceTest {
     service.update(USER_ID, GROUP_ID, UpdateMeetingGroupRequest.nameOnly("토요일 모임"));
 
     // then
+    assertThat(group.getName()).isEqualTo("토요일 모임");
+    assertThat(group.getPlace().getName()).isEqualTo("강남역");
     assertThat(group.getArrivalRule().getGraceMinutes()).isEqualTo(5);
+    assertThat(group.getFineRule().getFineAmount()).isEqualTo(3000L);
     verify(meetingService, never()).applyRulesToUpcomingMeetings(any(), any());
   }
 

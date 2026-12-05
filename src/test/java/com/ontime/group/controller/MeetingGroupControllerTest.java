@@ -720,6 +720,7 @@ class MeetingGroupControllerTest {
     for (Place place : List.of(group.getPlace(), meeting.getPlace())) {
       assertThat(place.getName()).isEqualTo("강남역 11번 출구");
       assertThat(place.getLatitude()).isEqualTo(37.4979);
+      assertThat(place.getLongitude()).isEqualTo(127.0276);
     }
     for (ArrivalRule rule : List.of(group.getArrivalRule(), meeting.getArrivalRule())) {
       assertThat(rule.getGraceMinutes()).isEqualTo(5);
@@ -729,6 +730,7 @@ class MeetingGroupControllerTest {
     for (FineRule rule : List.of(group.getFineRule(), meeting.getFineRule())) {
       assertThat(rule.getFineType()).isEqualTo(FineType.MONEY);
       assertThat(rule.getFineAmount()).isEqualTo(3000L);
+      assertThat(rule.getPenaltyText()).isNull();
     }
   }
 
@@ -791,13 +793,34 @@ class MeetingGroupControllerTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("ruleValuesAtBoundary")
-  @DisplayName("규칙 값이 허용 범위 끝이면 수정된다")
+  @DisplayName("규칙 값이 허용 범위 끝이면 수정되고, 응답과 시작 전 회차에 보낸 값이 들어간다")
   void update_ruleAtBoundary_ok(String caseName, Map<String, Object> request) throws Exception {
     // given
     Long groupId = createGroup(ownerId);
 
-    // when & then
-    patchGroup(ownerId, groupId, request).andExpect(status().isOk());
+    // when
+    ResultActions result = patchGroup(ownerId, groupId, request);
+
+    // then
+    result.andExpect(status().isOk());
+    for (Map.Entry<String, Object> sent : request.entrySet()) {
+      result.andExpect(jsonPath("$." + sent.getKey()).value(sent.getValue()));
+    }
+    Meeting meeting = findMeetingOf(groupId);
+    Map<String, Object> snapshot = new LinkedHashMap<>();
+    snapshot.put("placeName", meeting.getPlace().getName());
+    snapshot.put("latitude", meeting.getPlace().getLatitude());
+    snapshot.put("longitude", meeting.getPlace().getLongitude());
+    snapshot.put("graceMinutes", meeting.getArrivalRule().getGraceMinutes());
+    snapshot.put("absentAfterMinutes", meeting.getArrivalRule().getAbsentAfterMinutes());
+    snapshot.put("arrivalRadiusM", meeting.getArrivalRule().getArrivalRadiusM());
+    snapshot.put("fineType", meeting.getFineRule().getFineType().name());
+    snapshot.put("fineAmount", meeting.getFineRule().getFineAmount());
+    for (Map.Entry<String, Object> sent : request.entrySet()) {
+      assertThat(String.valueOf(snapshot.get(sent.getKey())))
+          .as(sent.getKey())
+          .isEqualTo(String.valueOf(sent.getValue()));
+    }
   }
 
   static Stream<Arguments> ruleValuesAtBoundary() {
@@ -811,8 +834,9 @@ class MeetingGroupControllerTest {
         Arguments.of("반경 1000m", body("arrivalRadiusM", 1000)),
         Arguments.of("위도 90, 경도 -180", body("latitude", 90.0, "longitude", -180.0)),
         Arguments.of("장소 이름 50자", body("placeName", "가".repeat(50))),
-        Arguments.of("벌금 1원", body("fineAmount", 1)),
-        Arguments.of("벌금 1,000,000원", body("fineAmount", 1_000_000)));
+        Arguments.of("벌금 1원", body("fineAmount", 1L)),
+        Arguments.of("벌금 1,000,000원", body("fineAmount", 1_000_000L)),
+        Arguments.of("지금과 같은 벌금 종류만 (MONEY)", body("fineType", "MONEY")));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -840,6 +864,11 @@ class MeetingGroupControllerTest {
         Arguments.of("위도만", body("latitude", 37.5)),
         Arguments.of("경도만", body("longitude", 127.0)),
         Arguments.of("위도 90.1", body("latitude", 90.1, "longitude", 127.0)),
+        Arguments.of("위도 -90.1", body("latitude", -90.1, "longitude", 127.0)),
+        Arguments.of("경도 180.1", body("latitude", 37.5, "longitude", 180.1)),
+        Arguments.of("경도 -180.1", body("latitude", 37.5, "longitude", -180.1)),
+        Arguments.of("이름 공백뿐", body("name", "   ")),
+        Arguments.of("이름 유니코드 공백뿐 (U+2003)", body("name", "\u2003")),
         Arguments.of("장소 이름 공백뿐", body("placeName", "   ")),
         Arguments.of("장소 이름 51자", body("placeName", "가".repeat(51))),
         Arguments.of("유예 -1분", body("graceMinutes", -1)),

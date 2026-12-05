@@ -254,6 +254,10 @@ class MeetingGroupRuleUpdateTest {
 
   /** 2026-12-30(수), 12-31(목) 19:00 KST 두 회차인 정기 모임. 방장은 두 회차에 READY. */
   private List<Meeting> saveRecurringMeetings() {
+    return saveRecurringMeetings(FineRule.money(3000));
+  }
+
+  private List<Meeting> saveRecurringMeetings(FineRule fineRule) {
     MeetingGroup group =
         meetingGroupRepository.save(
             MeetingGroup.createRecurring(
@@ -264,7 +268,7 @@ class MeetingGroupRuleUpdateTest {
                 Weekdays.of(List.of(Weekday.WED, Weekday.THU)),
                 LocalTime.of(19, 0),
                 ArrivalRule.of(5, 60, 200),
-                FineRule.money(3000),
+                fineRule,
                 MutableClockConfig.NOW));
     groupMemberRepository.save(GroupMember.owner(group, owner));
     Meeting first = meetingRepository.save(Meeting.recurringOf(group, MEETING_AT.minus(1, ChronoUnit.DAYS)));
@@ -379,6 +383,37 @@ class MeetingGroupRuleUpdateTest {
     assertThat(upcoming.getFineRule().getPenaltyText()).isEqualTo("커피 사기");
   }
 
+  @Test
+  @DisplayName("TEXT에서 MONEY로 바꿔도 지난 회차의 결석은 회차 스냅샷(TEXT) 기준 벌칙 2회 그대로다")
+  void update_textToMoney_pastPenaltyCountUnchanged() {
+    // given: 첫 회차(TEXT)에 결석했다
+    List<Meeting> meetings = saveRecurringMeetings(FineRule.text("커피 사기"));
+    Meeting first = meetings.get(0);
+    Meeting second = meetings.get(1);
+    attendanceDeadlineService.process(first.getId(), first.getMeetingAt().plusSeconds(3600));
+    clock.setInstant(MEETING_AT.minusSeconds(3600));
+    UpdateMeetingGroupRequest toMoney =
+        new UpdateMeetingGroupRequest(
+            null, null, null, null, null, null, null, FineType.MONEY, 3000L, null);
+
+    // when
+    meetingGroupService.update(owner.getId(), groupIdOf(first), toMoney);
+
+    // then: 집계는 그대로, 시작 전 회차만 MONEY
+    FineSummaryResponse summary = fineQueryService.summary(owner.getId(), groupIdOf(first));
+    MemberFineSummary mine = summary.members().get(0);
+    assertThat(mine.absentCount()).isEqualTo(1);
+    assertThat(mine.penaltyCount()).isEqualTo(2);
+    assertThat(mine.chargedAmount()).isZero();
+    assertThat(mine.balance()).isZero();
+    assertThat(summary.fineType()).isEqualTo(FineType.MONEY);
+    assertThat(reload(first).getFineRule().getFineType()).isEqualTo(FineType.TEXT);
+    Meeting upcoming = reload(second);
+    assertThat(upcoming.getFineRule().getFineType()).isEqualTo(FineType.MONEY);
+    assertThat(upcoming.getFineRule().getFineAmount()).isEqualTo(3000L);
+    assertThat(upcoming.getFineRule().getPenaltyText()).isNull();
+  }
+
   // ---- 스케줄러와의 경합 ----
 
   @Test
@@ -467,6 +502,55 @@ class MeetingGroupRuleUpdateTest {
       MeetingGroup group = findGroup(groupId);
       assertThat(group.getDeletedAt()).isEqualTo(MutableClockConfig.NOW);
       assertThat(group.getPlace().getName()).isEqualTo("강남역");
+      assertOriginalSnapshot(meeting);
+    } finally {
+      release.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  @DisplayName("규칙 수정이 커밋되기 전에 이름 수정이 먼저 커밋되면, 규칙 수정이 낙관적 락으로 실패하고 회차 스냅샷 변경도 롤백된다")
+  void update_renameCommitsFirst_ruleUpdateFailsAndMeetingRolledBack() throws Exception {
+    // given: 규칙 수정 트랜잭션이 그룹을 읽고 회차 스냅샷까지 바꾼 채 커밋하지 않았다
+    Meeting meeting = saveOneTimeMeeting();
+    Long groupId = groupIdOf(meeting);
+    CountDownLatch updated = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    TransactionTemplate tx = new TransactionTemplate(transactionManager);
+    try {
+      Future<?> ruleUpdate =
+          executor.submit(
+              () ->
+                  tx.executeWithoutResult(
+                      s -> {
+                        meetingGroupService.update(owner.getId(), groupId, NEW_RULES);
+                        updated.countDown();
+                        try {
+                          release.await(30, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                      }));
+      assertThat(updated.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // when: 그 사이 이름 수정이 커밋되고, 규칙 수정이 커밋된다
+      executor
+          .submit(
+              () ->
+                  meetingGroupService.update(
+                      owner.getId(), groupId, UpdateMeetingGroupRequest.nameOnly("토요일 모임")))
+          .get(5, TimeUnit.SECONDS);
+      release.countDown();
+      Throwable thrown = catchThrowable(() -> ruleUpdate.get(30, TimeUnit.SECONDS));
+
+      // then: 이름 수정이 남고, 규칙은 그룹과 회차 모두 처음 그대로다
+      assertThat(thrown).hasCauseInstanceOf(ObjectOptimisticLockingFailureException.class);
+      MeetingGroup group = findGroup(groupId);
+      assertThat(group.getName()).isEqualTo("토요일 모임");
+      assertThat(group.getPlace().getName()).isEqualTo("강남역");
+      assertThat(group.getArrivalRule().getGraceMinutes()).isEqualTo(5);
       assertOriginalSnapshot(meeting);
     } finally {
       release.countDown();
