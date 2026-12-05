@@ -73,7 +73,11 @@ public class MeetingGroupController {
     return meetingGroupService.update(userId, groupId, request);
   }
 
-  @Operation(summary = "그룹 삭제", description = "방장만 할 수 있습니다. soft delete. 삭제된 그룹은 조회되지 않습니다.")
+  @Operation(
+      summary = "그룹 삭제",
+      description =
+          "방장만 할 수 있습니다. soft delete. 삭제된 그룹은 조회되지 않습니다. 진행 중인 회차(시작했고 아직 CLOSED가"
+              + " 아닌 회차)가 있으면 409 GROUP_HAS_ONGOING_MEETING 입니다.")
   @DeleteMapping("/{groupId}")
   public ResponseEntity<Void> delete(
       @Parameter(hidden = true) @LoginUser Long userId, @PathVariable Long groupId) {
