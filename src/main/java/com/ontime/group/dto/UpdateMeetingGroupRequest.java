@@ -13,7 +13,6 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.stream.Stream;
 
@@ -25,12 +24,8 @@ import java.util.stream.Stream;
  * 경도는 함께 보내야 한다. 만나는 시각·날짜·요일은 바꿀 수 없다.
  */
 public record UpdateMeetingGroupRequest(
-    @Size(max = MeetingGroup.NAME_MAX_LENGTH)
-        @Pattern(regexp = NOT_BLANK_PATTERN, message = "이름을 입력해 주세요.")
-        String name,
-    @Size(max = Place.NAME_MAX_LENGTH)
-        @Pattern(regexp = NOT_BLANK_PATTERN, message = "장소 이름을 입력해 주세요.")
-        String placeName,
+    @Size(max = MeetingGroup.NAME_MAX_LENGTH) String name,
+    @Size(max = Place.NAME_MAX_LENGTH) String placeName,
     @DecimalMin("-90.0") @DecimalMax("90.0") Double latitude,
     @DecimalMin("-180.0") @DecimalMax("180.0") Double longitude,
     @Min(0) @Max(60) Integer graceMinutes,
@@ -39,9 +34,6 @@ public record UpdateMeetingGroupRequest(
     FineType fineType,
     Long fineAmount,
     String penaltyText) {
-
-  /** 공백이 아닌 문자가 하나 이상. null은 {@code @Pattern} 이 통과시키므로 "보내지 않음"으로 남는다. */
-  private static final String NOT_BLANK_PATTERN = "(?s).*\\S.*";
 
   /** 이름만 바꾸는 요청. */
   public static UpdateMeetingGroupRequest nameOnly(String name) {
@@ -53,6 +45,20 @@ public record UpdateMeetingGroupRequest(
   @AssertTrue(message = "바꿀 값을 하나 이상 보내 주세요.")
   public boolean isAnyFieldPresent() {
     return name != null || changesRules();
+  }
+
+  /** 보냈다면 공백뿐이면 안 된다. 생성의 {@code @NotBlank} 와 같은 판정({@link String#isBlank})이다. */
+  @Schema(hidden = true)
+  @AssertTrue(message = "이름을 입력해 주세요.")
+  public boolean isNameNotBlank() {
+    return name == null || !name.isBlank();
+  }
+
+  /** 보냈다면 공백뿐이면 안 된다. 생성의 {@code @NotBlank} 와 같은 판정({@link String#isBlank})이다. */
+  @Schema(hidden = true)
+  @AssertTrue(message = "장소 이름을 입력해 주세요.")
+  public boolean isPlaceNameNotBlank() {
+    return placeName == null || !placeName.isBlank();
   }
 
   @Schema(hidden = true)
