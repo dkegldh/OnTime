@@ -176,7 +176,7 @@ erDiagram
 | `absent_after_minutes` | 1~180분, `grace_minutes` 보다 커야 합니다. |
 | `arrival_radius_m` | 50~1000m |
 | `fine_type`, `fine_amount`, `penalty_text` | `MONEY` 면 `fine_amount` 1~1,000,000원 필수, `penalty_text` 는 저장하지 않습니다. `TEXT` 면 `penalty_text` 필수(최대 100자), `fine_amount = 0` 입니다. |
-| `version` | `@Version` 낙관적 락. 이름 수정과 삭제가 동시에 커밋되면 나중 쪽이 `409 CONCURRENT_UPDATE` 로 실패합니다. (없으면 수정 쪽 UPDATE가 `deleted_at` 을 null로 되돌릴 수 있음) |
+| `version` | `@Version` 낙관적 락. 수정(이름·규칙)과 삭제, 또는 두 수정이 동시에 커밋되면 나중 쪽이 `409 CONCURRENT_UPDATE` 로 실패하고, 그 요청의 회차 스냅샷 변경도 같이 롤백됩니다. (없으면 수정 쪽 UPDATE가 `deleted_at` 이나 앞선 수정을 되돌릴 수 있음) |
 | `deleted_at` | 삭제는 soft delete 입니다. 이후 벌금 원장(append-only)이 그룹을 참조하므로 행을 지우지 않습니다. 삭제된 그룹은 모든 조회에서 없는 그룹으로 취급합니다. 진행 중인 회차(`meetings` 참고)가 있으면 삭제를 `409 GROUP_HAS_ONGOING_MEETING` 으로 거절합니다. |
 
 ### group_members
@@ -203,7 +203,10 @@ erDiagram
   - 일회성: 회차 1개. `meeting_at` 은 그룹의 `start_date` + `meeting_time` (KST)을 UTC 시각으로 바꾼 값입니다.
   - 정기: `start_date` ~ `end_date` 안에서 요일이 `days_of_week` 에 든 날짜마다 `날짜 + meeting_time` (KST) 회차 1개. 요일은 KST 날짜로 판단합니다. 서버 시각과 같거나 앞선 회차(오늘이 고른 요일인데 시각이 이미 지남)는 만들지 않고, 만들 회차가 하나도 없으면 `NO_MEETING_IN_PERIOD` 로 거절합니다. 최대 90회차입니다.
 - `meeting_at` 은 지각 판정의 기준입니다.
-- 장소, 유예/결석/반경, 벌금 규칙은 그룹 값을 **복사**해 둡니다(스냅샷). 그룹 규칙 수정(Phase 5)은 SCHEDULED 회차에만 반영합니다.
+- 장소, 유예/결석/반경, 벌금 규칙은 그룹 값을 **복사**해 둡니다(스냅샷). 지각 판정, 도착 반경, 부과 금액, 벌금 요약의 TEXT 판단은 모두 회차 스냅샷 기준입니다.
+  - 그룹 규칙 수정(#57)은 **시작 전 회차**(아래 정의)의 스냅샷에만 복사합니다. 경계는 약속 시각 정각이고(정각부터는 시작한 회차라 바꾸지 않음), 판정은 수정 요청의 서버 시각 하나로 합니다. 이미 시작한 회차(진행 중, `CLOSED`)는 지각 판정과 부과 금액이 바뀌지 않도록 그대로 둡니다.
+  - 반영은 회차를 읽어 고치지 않고 조건부 벌크 UPDATE(`WHERE status = 'SCHEDULED' AND meeting_at > :now`)로 합니다. 스케줄러가 회차 행을 잠그고 `ONGOING` 으로 바꾸는 중이면 UPDATE 는 그 커밋을 기다렸다가 커밋된 행으로 조건을 다시 확인하므로(PostgreSQL READ COMMITTED), 그 사이 시작한 회차는 바뀌지 않습니다. 반대로 수정이 먼저 커밋되면 스케줄러는 바뀐 규칙으로 처리합니다(약속 시각 전에 판정해 허용된 수정).
+  - **출발 버튼이 열린 회차**(약속 3시간 전부터)도 시작 전이면 반영합니다. 이미 출발(`MOVING`)한 멤버도 도착은 바뀐 장소·반경으로 판정하므로, 프론트는 회차 상세를 다시 받아 장소를 보여줘야 합니다.
 - `status`: 만들 때는 `SCHEDULED` 입니다. 지각/결석 스케줄러가 약속 시각 정각부터 `ONGOING`, 결석 시각(약속시간 + `absent_after_minutes`) 정각부터 `CLOSED` 로 바꿉니다. 그 밖의 전이는 없습니다(`INVALID_STATE`). 아래 "지각/결석 스케줄러" 참고.
 - **시작 전 회차**: `status = SCHEDULED` 이고 `meeting_at` 이 서버 시각보다 뒤인 회차. 약속 시각 정각부터는 시작한 회차입니다.
 - **진행 중인 회차**: 시작했고 아직 `CLOSED` 가 아닌 회차. `status = ONGOING` 이거나, `status = SCHEDULED` 이고 `meeting_at <= 서버 시각` 인 회차(스케줄러가 아직 시작 처리하지 않음)입니다. 결석 시각이 지나도 스케줄러가 벌금을 부과하고 `CLOSED` 로 바꾸기 전까지는 진행 중입니다.
@@ -428,7 +431,7 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | `POST` | `/api/v1/meeting-groups` | 그룹 생성(일회성/정기), 요청자를 방장으로 등록 | `201` + `Location` |
 | `GET` | `/api/v1/meeting-groups?cursor=&size=` | 내가 속한 그룹 목록 (id 내림차순) | `200` |
 | `GET` | `/api/v1/meeting-groups/{groupId}` | 그룹 상세 | `200` |
-| `PATCH` | `/api/v1/meeting-groups/{groupId}` | 그룹 이름 수정 (방장만) | `200` |
+| `PATCH` | `/api/v1/meeting-groups/{groupId}` | 그룹 수정: 이름, 장소, 유예/결석/반경, 벌금 규칙 (방장만, 보낸 필드만) | `200` |
 | `DELETE` | `/api/v1/meeting-groups/{groupId}` | 그룹 삭제 (soft delete, 방장만) | `204` |
 
 #### 생성 요청
@@ -529,11 +532,29 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 
 #### 수정 요청
 
-장소, 시간, 벌금 규칙 수정은 Phase 5("그룹 규칙 수정", SCHEDULED 회차에만 반영)에서 다룹니다.
+보낸 필드(null이 아닌 값)만 바꾸는 부분 수정입니다. 모든 필드가 선택이지만 하나는 보내야 합니다. 응답은 그룹 상세와 같습니다.
 
 ```json
-{ "name": "새 이름" }
+{
+  "name": "토요일 저녁 모임",
+  "placeName": "역삼역 3번 출구",
+  "latitude": 37.5006,
+  "longitude": 127.0364,
+  "graceMinutes": 10,
+  "absentAfterMinutes": 90,
+  "arrivalRadiusM": 300,
+  "fineType": "MONEY",
+  "fineAmount": 5000
+}
 ```
+
+- 필드 하나의 범위는 생성과 같습니다(이름 30자, 장소 이름 50자, 유예 0~60분, 결석 판정 1~180분, 반경 50~1000m). 이름과 장소 이름은 공백뿐이면 안 됩니다.
+- `latitude`, `longitude` 는 함께 보내야 합니다.
+- 여러 필드가 얽힌 규칙은 현재 값과 합친 **바뀐 뒤의 전체 규칙**으로 검사합니다. 예: 결석 판정 60분인 그룹에 `graceMinutes: 60` 만 보내면 거절합니다.
+- 벌금: `fineType` 을 생략하면 지금 종류를 유지합니다. MONEY는 금액 1~1,000,000원, TEXT는 벌칙 문구(100자 이내)가 필요하고, 생성과 같이 쓰지 않는 쪽 값은 버립니다(TEXT 그룹에 `fineAmount` 만 보내면 바뀌지 않음). 종류를 바꾸면(MONEY ↔ TEXT) 새 종류의 값(`fineAmount` 또는 `penaltyText`)을 같이 보내야 합니다.
+- 장소·규칙을 바꾸면 시작 전 회차의 스냅샷에만 반영합니다(`meetings` 참고). 이름만 바꾸면 회차를 건드리지 않습니다.
+- 벌금 종류를 바꿔도 지난 회차의 집계는 회차 스냅샷 기준이라 바뀌지 않습니다. (요약 응답 맨 위의 `fineType`, `penaltyText` 는 그룹의 현재 값)
+- 만나는 시각·날짜·요일은 회차의 `meeting_at` 을 다시 만들어야 해서 이 API로 바꿀 수 없습니다(요청 필드에 없음).
 
 #### 에러
 
@@ -542,13 +563,14 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | `MEETING_TIME_IN_PAST` | 400 | 생성: 일회성은 약속 일시가 서버 시각 이전(같은 시각 포함), 정기는 시작일이 오늘(KST)보다 앞섬 |
 | `NO_MEETING_IN_PERIOD` | 400 | 생성(정기): 기간 안에 서버 시각 뒤에 열리는 고른 요일의 회차가 없음 |
 | `VALIDATION_FAILED` | 400 | 생성(정기): `endDate` 없음, 시작일보다 앞섬, 기간 90일 초과(`recurringPeriodValid`). `daysOfWeek` 없음, 빈 배열, null 포함(`recurringDaysPresent`) |
+| `VALIDATION_FAILED` | 400 | 수정: 보낸 값이 없음(`anyFieldPresent`), 위도·경도 중 하나만 보냄(`coordinatesPaired`), 범위 밖 값, 바뀐 뒤 결석 판정 시간이 유예시간보다 길지 않음, 바뀐 뒤 벌금 종류의 금액·벌칙 문구가 없거나 범위 밖. 그룹과 회차는 바뀌지 않습니다 |
 | `GROUP_NOT_FOUND` | 404 | 상세/수정/삭제: 없거나 삭제된 그룹 |
 | `NOT_GROUP_MEMBER` | 403 | 상세/수정/삭제: 그룹 멤버가 아님 |
 | `OWNER_ONLY` | 403 | 수정/삭제: 방장이 아닌 일반 멤버 |
-| `CONCURRENT_UPDATE` | 409 | 수정/삭제: 같은 그룹을 다른 요청이 먼저 바꿈. 다시 시도 |
+| `CONCURRENT_UPDATE` | 409 | 수정/삭제: 같은 그룹을 다른 요청(수정, 삭제)이 먼저 바꿈. 회차 스냅샷도 바뀌지 않습니다. 다시 시도 |
 | `GROUP_HAS_ONGOING_MEETING` | 409 | 삭제: 진행 중인 회차(시작했고 아직 `CLOSED` 가 아님)가 있음. 회차가 끝난 뒤 다시 시도 |
 
-검사 순서는 `GROUP_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` (→ 삭제는 `GROUP_HAS_ONGOING_MEETING`) 입니다. 거절된 요청은 그룹을 바꾸지 않습니다.
+검사 순서는 (요청 형식의 `VALIDATION_FAILED` →) `GROUP_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` (→ 수정은 바뀐 뒤 규칙의 `VALIDATION_FAILED`, 삭제는 `GROUP_HAS_ONGOING_MEETING`) 입니다. 거절된 요청은 그룹을 바꾸지 않습니다.
 
 ### 그룹 참여
 
