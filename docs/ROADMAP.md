@@ -57,7 +57,7 @@
 - [x] 소셜 첫 가입 닉네임 정규화에서 저장할 수 없는 문자 정리 (#48, 제공자 닉네임에 NUL 이 있으면 가입이 계속 실패. 닉네임 변경과 같은 판정을 공유)
 - [x] 닉네임 앞뒤의 보이지 않는 문자(BOM, NBSP, 폭 없는 공백)도 지우기 (#50, 우선순위 낮음, 배포 전까지. 닉네임 변경의 길이 계산도 바뀜)
 - [x] 그룹 수정에서 바뀐 뒤 규칙 검사 실패 시 규칙별 안내 메시지 (#59, `handleBusiness` 가 `BusinessException` 의 메시지를 쓰고, 수정도 생성과 같은 `필드 이름: 문구` 로 응답)
-- [ ] 낙관적 락 충돌 → `409 CONCURRENT_UPDATE` 매핑 테스트 (#57 리뷰에서 보류. `GlobalExceptionHandler.handleOptimisticLock` 을 검증하는 테스트가 프로젝트 전체에 없어, 핸들러를 지워도 실패하는 테스트가 없음. 기존 동시성 테스트는 `ObjectOptimisticLockingFailureException` 까지만 확인)
+- [x] 낙관적 락 충돌 → `409 CONCURRENT_UPDATE` 매핑 테스트 (#61 에서 확인: #13 에서 추가된 `GlobalExceptionHandlerTest.optimisticLockFailure_duringRequest_respondsConcurrentUpdate` 가 MVC 요청 처리 중 `ObjectOptimisticLockingFailureException` 을 409로 바꾸는지 이미 검증하고, 핸들러를 지우면 실패함. 실제 충돌이 이 예외로 나는지는 서비스 동시성 테스트가 확인)
 
 ### Phase 6. 심화
 목표: 포트폴리오 트러블슈팅 글 만들기 (문제 재현 → 원인 → 해결 → 수치)
