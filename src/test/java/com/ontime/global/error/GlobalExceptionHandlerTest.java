@@ -22,6 +22,16 @@ class GlobalExceptionHandlerTest {
     void optimisticLock() {
       throw new ObjectOptimisticLockingFailureException("MeetingGroup", 1L);
     }
+
+    @GetMapping("/test/business-default")
+    void businessDefault() {
+      throw new BusinessException(ErrorCode.OWNER_ONLY);
+    }
+
+    @GetMapping("/test/business-custom")
+    void businessCustom() {
+      throw new BusinessException(ErrorCode.VALIDATION_FAILED, "rule: 규칙에 맞게 입력해 주세요.");
+    }
   }
 
   private final MockMvc mockMvc =
@@ -40,5 +50,31 @@ class GlobalExceptionHandlerTest {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CONCURRENT_UPDATE"))
         .andExpect(jsonPath("$.message").value("다른 요청과 동시에 바뀌었어요. 다시 시도해 주세요."));
+  }
+
+  @Test
+  @DisplayName("ErrorCode 만으로 던진 BusinessException 은 ErrorCode 의 기본 메시지로 응답한다")
+  void businessException_codeOnly_respondsDefaultMessage() throws Exception {
+    // when
+    ResultActions result = mockMvc.perform(get("/test/business-default"));
+
+    // then
+    result
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("OWNER_ONLY"))
+        .andExpect(jsonPath("$.message").value("방장만 할 수 있어요."));
+  }
+
+  @Test
+  @DisplayName("안내 문구와 함께 던진 BusinessException 은 그 문구로 응답하고 상태와 코드는 ErrorCode 를 따른다")
+  void businessException_withMessage_respondsGivenMessage() throws Exception {
+    // when
+    ResultActions result = mockMvc.perform(get("/test/business-custom"));
+
+    // then
+    result
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.message").value("rule: 규칙에 맞게 입력해 주세요."));
   }
 }
