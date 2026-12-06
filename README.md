@@ -311,7 +311,7 @@ erDiagram
   - 토큰 없이 없는 API 경로를 부르면 `401` 입니다. 토큰이 있으면 `404` 입니다. `/api/**` 가 아닌 경로는 인증이 없으면 `403` 입니다(Spring 기본 로그인 페이지로 리다이렉트하지 않음).
   - CORS preflight(`OPTIONS`)는 토큰 없이 통과합니다.
 - 에러 응답은 항상 `{ "code": "...", "message": "..." }` 입니다.
-- 요청 값 검증에 실패하면 `400 VALIDATION_FAILED` 입니다.
+- 요청 값 검증에 실패하면 `400 VALIDATION_FAILED` 입니다. 어떤 규칙에 걸렸는지 알 수 있으면 `message` 가 `필드 이름: 안내 문구` 이고, 아니면 "입력값을 확인해 주세요." 입니다.
 
 ### 소셜 로그인
 
@@ -563,7 +563,7 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | `MEETING_TIME_IN_PAST` | 400 | 생성: 일회성은 약속 일시가 서버 시각 이전(같은 시각 포함), 정기는 시작일이 오늘(KST)보다 앞섬 |
 | `NO_MEETING_IN_PERIOD` | 400 | 생성(정기): 기간 안에 서버 시각 뒤에 열리는 고른 요일의 회차가 없음 |
 | `VALIDATION_FAILED` | 400 | 생성(정기): `endDate` 없음, 시작일보다 앞섬, 기간 90일 초과(`recurringPeriodValid`). `daysOfWeek` 없음, 빈 배열, null 포함(`recurringDaysPresent`) |
-| `VALIDATION_FAILED` | 400 | 수정: 보낸 값이 없음(`anyFieldPresent`), 위도·경도 중 하나만 보냄(`coordinatesPaired`), 범위 밖 값, 바뀐 뒤 결석 판정 시간이 유예시간보다 길지 않음, 바뀐 뒤 벌금 종류의 금액·벌칙 문구가 없거나 범위 밖. 그룹과 회차는 바뀌지 않습니다 |
+| `VALIDATION_FAILED` | 400 | 수정: 보낸 값이 없음(`anyFieldPresent`), 위도·경도 중 하나만 보냄(`coordinatesPaired`), 범위 밖 값, 바뀐 뒤 결석 판정 시간이 유예시간보다 길지 않음(`absentAfterLongerThanGrace`), 바뀐 뒤 벌금 종류의 금액·벌칙 문구가 없거나 범위 밖(`fineRuleComplete`). 메시지는 생성과 같은 `필드 이름: 안내 문구` 입니다(예: `absentAfterLongerThanGrace: 결석 판정 시간은 유예시간보다 길어야 해요.`). 그룹과 회차는 바뀌지 않습니다 |
 | `GROUP_NOT_FOUND` | 404 | 상세/수정/삭제: 없거나 삭제된 그룹 |
 | `NOT_GROUP_MEMBER` | 403 | 상세/수정/삭제: 그룹 멤버가 아님 |
 | `OWNER_ONLY` | 403 | 수정/삭제: 방장이 아닌 일반 멤버 |
