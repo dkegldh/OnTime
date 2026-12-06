@@ -98,6 +98,7 @@ public record UpdateMeetingGroupRequest(
     int grace = graceMinutes != null ? graceMinutes : current.getGraceMinutes();
     int absentAfter =
         absentAfterMinutes != null ? absentAfterMinutes : current.getAbsentAfterMinutes();
+    // ArrivalRule.of 도 같은 검사를 하지만(최종 방어) 기본 메시지만 준다. 사용자 안내 문구는 여기서 먼저 검사해 준다.
     if (absentAfter <= grace) {
       throw absentRuleViolated();
     }
