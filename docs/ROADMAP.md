@@ -49,7 +49,7 @@
 
 완료 조건: 소셜 로그인 후 받은 토큰으로 Phase 1~3 기능을 그대로 쓸 수 있다.
 
-### Phase 5. 운영 기능
+### Phase 5. 운영 기능 ✅
 - [x] 미리 빠지기 신청과 승인 (#52)
 - [x] 벌금 면제, 납부 확인 (#54)
 - [x] 그룹 규칙 수정 (#57, 시작 전 회차에만 반영)
@@ -57,11 +57,11 @@
 - [x] 소셜 첫 가입 닉네임 정규화에서 저장할 수 없는 문자 정리 (#48, 제공자 닉네임에 NUL 이 있으면 가입이 계속 실패. 닉네임 변경과 같은 판정을 공유)
 - [x] 닉네임 앞뒤의 보이지 않는 문자(BOM, NBSP, 폭 없는 공백)도 지우기 (#50, 우선순위 낮음, 배포 전까지. 닉네임 변경의 길이 계산도 바뀜)
 - [x] 그룹 수정에서 바뀐 뒤 규칙 검사 실패 시 규칙별 안내 메시지 (#59, `handleBusiness` 가 `BusinessException` 의 메시지를 쓰고, 수정도 생성과 같은 `필드 이름: 문구` 로 응답)
-- [ ] 낙관적 락 충돌 → `409 CONCURRENT_UPDATE` 매핑 테스트 (#57 리뷰에서 보류. `GlobalExceptionHandler.handleOptimisticLock` 을 검증하는 테스트가 프로젝트 전체에 없어, 핸들러를 지워도 실패하는 테스트가 없음. 기존 동시성 테스트는 `ObjectOptimisticLockingFailureException` 까지만 확인)
+- [x] 낙관적 락 충돌 → `409 CONCURRENT_UPDATE` 매핑 테스트 (#61 에서 확인: #13 에서 추가된 `GlobalExceptionHandlerTest.optimisticLockFailure_duringRequest_respondsConcurrentUpdate` 가 MVC 요청 처리 중 `ObjectOptimisticLockingFailureException` 을 409로 바꾸는지 이미 검증하고, 핸들러를 지우면 실패함. 실제 버전 충돌이 이 예외로 나는지는 커밋 시점 경합인 `MeetingGroupRuleUpdateTest` 의 `*CommitsFirst_*` 3개(그룹 수정·삭제), `ExcuseRequestConcurrencyTest.approve_*CommitsAfterApproveLoaded_optimisticLockFailure` 3개(빠지기 승인), merge 시 버전 불일치인 `GroupMemberConcurrencyTest.reissue_withStaleVersion_failsAndKeepsFirstCode` 가 결정적으로 확인. 도착 버튼 vs 스케줄러는 Phase 6 참고)
 
 ### Phase 6. 심화
 목표: 포트폴리오 트러블슈팅 글 만들기 (문제 재현 → 원인 → 해결 → 수치)
-- [ ] 동시성: 도착 버튼 vs 스케줄러 낙관적 락, 동시성 테스트
+- [ ] 동시성: 도착 버튼 vs 스케줄러 낙관적 락, 동시성 테스트 (`AttendanceDeadlineConcurrencyTest` 의 도착 쪽 결과는 부모 타입 `OptimisticLockingFailureException` 까지만 확인함. 핸들러는 `ObjectOptimisticLockingFailureException` 만 409로 바꾸므로 도착 쪽은 하위 타입까지 확인할 것)
 - [ ] 중복 요청 방지: `Idempotency-Key` + Redis
 - [ ] 다중 인스턴스 스케줄러: ShedLock
 - [ ] 조회 성능: N+1 해결, 인덱스, k6 부하 테스트 전후 비교
