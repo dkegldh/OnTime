@@ -377,6 +377,30 @@ class MeetingGroupControllerTest {
     assertThat(groupMemberRepository.count()).isZero();
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("createRuleViolations")
+  @DisplayName("생성에서 여러 필드가 얽힌 규칙이 어긋나면 수정과 같은 규칙별 안내 메시지가 나간다")
+  void create_ruleViolated_ruleMessage(String caseName, Object[] overrides, String expectedMessage)
+      throws Exception {
+    // when
+    ResultActions result = create(ownerId, requestWith(overrides));
+
+    // then
+    result
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.message").value(expectedMessage));
+  }
+
+  static Stream<Arguments> createRuleViolations() {
+    return Stream.of(
+        Arguments.of(
+            "결석 = 유예",
+            new Object[] {"graceMinutes", 10, "absentAfterMinutes", 10},
+            ABSENT_RULE_MESSAGE),
+        Arguments.of("벌금 0원", new Object[] {"fineAmount", 0}, FINE_RULE_MESSAGE));
+  }
+
   @Test
   @DisplayName("MONEY 그룹은 벌칙 문구가 101자여도 무시하고 만들어진다")
   void create_moneyWithLongPenaltyText_createdWithoutText() throws Exception {
@@ -875,16 +899,54 @@ class MeetingGroupControllerTest {
         Arguments.of("유예 61분", body("graceMinutes", 61)),
         Arguments.of("결석 판정 181분", body("absentAfterMinutes", 181)),
         Arguments.of("반경 49m", body("arrivalRadiusM", 49)),
-        Arguments.of("반경 1001m", body("arrivalRadiusM", 1001)),
-        Arguments.of("유예 60분 (현재 결석 판정 60분과 같음)", body("graceMinutes", 60)),
-        Arguments.of("결석 판정 5분 (현재 유예 5분과 같음)", body("absentAfterMinutes", 5)),
+        Arguments.of("반경 1001m", body("arrivalRadiusM", 1001)));
+  }
+
+  private static final String ABSENT_RULE_MESSAGE =
+      "absentAfterLongerThanGrace: 결석 판정 시간은 유예시간보다 길어야 해요.";
+  private static final String FINE_RULE_MESSAGE =
+      "fineRuleComplete: 벌금은 1원~1,000,000원, 벌칙은 100자 이내로 입력해 주세요.";
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("mergedRuleViolations")
+  @DisplayName("현재 값과 합친 뒤 규칙이 어긋나면 생성과 같은 규칙별 안내 메시지로 거절되고 그룹과 회차가 그대로다")
+  void update_mergedRuleViolated_ruleMessageAndUnchanged(
+      String caseName, Map<String, Object> request, String expectedMessage) throws Exception {
+    // given: 유예 5분, 결석 판정 60분, MONEY 3,000원 그룹
+    Long groupId = createGroup(ownerId);
+
+    // when
+    ResultActions result = patchGroup(ownerId, groupId, request);
+
+    // then
+    result
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.message").value(expectedMessage));
+    assertRulesUnchanged(groupId);
+  }
+
+  static Stream<Arguments> mergedRuleViolations() {
+    return Stream.of(
+        Arguments.of(
+            "유예 60분 (현재 결석 판정 60분과 같음)", body("graceMinutes", 60), ABSENT_RULE_MESSAGE),
+        Arguments.of(
+            "결석 판정 5분 (현재 유예 5분과 같음)", body("absentAfterMinutes", 5), ABSENT_RULE_MESSAGE),
+        Arguments.of(
+            "유예와 결석 판정을 함께 보내 결석 < 유예",
+            body("graceMinutes", 30, "absentAfterMinutes", 29),
+            ABSENT_RULE_MESSAGE),
         Arguments.of(
             "이름과 함께 보낸 잘못된 규칙 (이름도 바뀌지 않음)",
-            body("name", "토요일 모임", "graceMinutes", 60)),
-        Arguments.of("벌금 0원", body("fineAmount", 0)),
-        Arguments.of("벌금 1,000,001원", body("fineAmount", 1_000_001)),
-        Arguments.of("TEXT로 바꾸며 벌칙 문구 없음", body("fineType", "TEXT")),
-        Arguments.of("TEXT로 바꾸며 벌칙 문구 101자", body("fineType", "TEXT", "penaltyText", "가".repeat(101))));
+            body("name", "토요일 모임", "graceMinutes", 60),
+            ABSENT_RULE_MESSAGE),
+        Arguments.of("벌금 0원", body("fineAmount", 0), FINE_RULE_MESSAGE),
+        Arguments.of("벌금 1,000,001원", body("fineAmount", 1_000_001), FINE_RULE_MESSAGE),
+        Arguments.of("TEXT로 바꾸며 벌칙 문구 없음", body("fineType", "TEXT"), FINE_RULE_MESSAGE),
+        Arguments.of(
+            "TEXT로 바꾸며 벌칙 문구 101자",
+            body("fineType", "TEXT", "penaltyText", "가".repeat(101)),
+            FINE_RULE_MESSAGE));
   }
 
   @Test
