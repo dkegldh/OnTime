@@ -50,6 +50,18 @@ public record CreateMeetingGroupRequest(
   public static final long MIN_FINE_AMOUNT = 1L;
   public static final long MAX_FINE_AMOUNT = 1_000_000L;
 
+  /** 결석 판정 시간 &gt; 유예시간 규칙의 안내 문구. 수정({@link UpdateMeetingGroupRequest})도 같은 문구를 쓴다. */
+  public static final String ABSENT_RULE_MESSAGE = "결석 판정 시간은 유예시간보다 길어야 해요.";
+
+  /** {@link #isAbsentAfterLongerThanGrace} 의 검증 오류 필드 이름. 수정의 오류 메시지도 이 이름을 앞에 붙인다. */
+  public static final String ABSENT_RULE_FIELD = "absentAfterLongerThanGrace";
+
+  /** 벌금 종류별 필수값 규칙의 안내 문구. 수정({@link UpdateMeetingGroupRequest})도 같은 문구를 쓴다. */
+  public static final String FINE_RULE_MESSAGE = "벌금은 1원~1,000,000원, 벌칙은 100자 이내로 입력해 주세요.";
+
+  /** {@link #isFineRuleComplete} 의 검증 오류 필드 이름. 수정의 오류 메시지도 이 이름을 앞에 붙인다. */
+  public static final String FINE_RULE_FIELD = "fineRuleComplete";
+
   /** 생략하면 일회성이다. (정기 모임 추가 전 요청과 호환) */
   public GroupType groupType() {
     return type == null ? GroupType.ONE_TIME : type;
@@ -78,7 +90,7 @@ public record CreateMeetingGroupRequest(
   }
 
   @Schema(hidden = true)
-  @AssertTrue(message = "결석 판정 시간은 유예시간보다 길어야 해요.")
+  @AssertTrue(message = ABSENT_RULE_MESSAGE)
   public boolean isAbsentAfterLongerThanGrace() {
     if (graceMinutes == null || absentAfterMinutes == null) {
       return true;
@@ -87,7 +99,7 @@ public record CreateMeetingGroupRequest(
   }
 
   @Schema(hidden = true)
-  @AssertTrue(message = "벌금은 1원~1,000,000원, 벌칙은 100자 이내로 입력해 주세요.")
+  @AssertTrue(message = FINE_RULE_MESSAGE)
   public boolean isFineRuleComplete() {
     if (fineType == null) {
       return true;

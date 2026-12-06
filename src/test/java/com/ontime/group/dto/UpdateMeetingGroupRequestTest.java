@@ -38,11 +38,22 @@ class UpdateMeetingGroupRequestTest {
         null, null, null, null, null, null, null, type, amount, text);
   }
 
-  private static void assertValidationFailed(Runnable call) {
+  private static void assertRejected(Runnable call, String expectedMessage) {
     assertThatThrownBy(call::run)
         .isInstanceOf(BusinessException.class)
+        .hasMessage(expectedMessage)
         .extracting("errorCode")
         .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  /** 결석 판정 시간 &gt; 유예시간 위반. 생성의 {@code @AssertTrue} 응답과 같은 "필드 이름: 문구" 형식이다. */
+  private static void assertAbsentRuleRejected(Runnable call) {
+    assertRejected(call, "absentAfterLongerThanGrace: 결석 판정 시간은 유예시간보다 길어야 해요.");
+  }
+
+  /** 벌금 종류별 필수값 위반. 생성의 {@code @AssertTrue} 응답과 같은 "필드 이름: 문구" 형식이다. */
+  private static void assertFineRuleRejected(Runnable call) {
+    assertRejected(call, "fineRuleComplete: 벌금은 1원~1,000,000원, 벌칙은 100자 이내로 입력해 주세요.");
   }
 
   // ---- 무엇을 보냈는지 ----
@@ -193,7 +204,7 @@ class UpdateMeetingGroupRequestTest {
   @Test
   @DisplayName("유예시간만 보내 결석 판정 시간(60분)과 같아지면 거절한다")
   void toArrivalRule_graceEqualsCurrentAbsentAfter_rejected() {
-    assertValidationFailed(() -> arrival(60, null, null).toArrivalRule(ARRIVAL));
+    assertAbsentRuleRejected(() -> arrival(60, null, null).toArrivalRule(ARRIVAL));
   }
 
   @Test
@@ -211,7 +222,7 @@ class UpdateMeetingGroupRequestTest {
   @Test
   @DisplayName("결석 판정 시간만 보내 유예시간(5분)과 같아지면 거절한다")
   void toArrivalRule_absentAfterEqualsCurrentGrace_rejected() {
-    assertValidationFailed(() -> arrival(null, 5, null).toArrivalRule(ARRIVAL));
+    assertAbsentRuleRejected(() -> arrival(null, 5, null).toArrivalRule(ARRIVAL));
   }
 
   @Test
@@ -272,7 +283,7 @@ class UpdateMeetingGroupRequestTest {
   @ValueSource(longs = {0L, 1_000_001L})
   @DisplayName("MONEY 그룹의 금액이 0원이거나 1,000,001원이면 거절한다")
   void toFineRule_amountOutOfBound_rejected(long amount) {
-    assertValidationFailed(() -> fine(null, amount, null).toFineRule(MONEY_3000));
+    assertFineRuleRejected(() -> fine(null, amount, null).toFineRule(MONEY_3000));
   }
 
   @Test
@@ -290,13 +301,13 @@ class UpdateMeetingGroupRequestTest {
   @Test
   @DisplayName("TEXT 그룹의 벌칙 문구가 공백뿐이면 거절한다")
   void toFineRule_blankText_rejected() {
-    assertValidationFailed(() -> fine(null, null, "   ").toFineRule(TEXT_COFFEE));
+    assertFineRuleRejected(() -> fine(null, null, "   ").toFineRule(TEXT_COFFEE));
   }
 
   @Test
   @DisplayName("TEXT 그룹의 벌칙 문구가 101자면 거절한다")
   void toFineRule_text101_rejected() {
-    assertValidationFailed(() -> fine(null, null, "가".repeat(101)).toFineRule(TEXT_COFFEE));
+    assertFineRuleRejected(() -> fine(null, null, "가".repeat(101)).toFineRule(TEXT_COFFEE));
   }
 
   @Test
@@ -321,7 +332,7 @@ class UpdateMeetingGroupRequestTest {
   @Test
   @DisplayName("MONEY에서 TEXT로 바꾸면서 벌칙 문구를 보내지 않으면 거절한다")
   void toFineRule_moneyToTextWithoutText_rejected() {
-    assertValidationFailed(() -> fine(FineType.TEXT, null, null).toFineRule(MONEY_3000));
+    assertFineRuleRejected(() -> fine(FineType.TEXT, null, null).toFineRule(MONEY_3000));
   }
 
   @Test
@@ -339,7 +350,7 @@ class UpdateMeetingGroupRequestTest {
   @Test
   @DisplayName("TEXT에서 MONEY로 바꾸면서 금액을 보내지 않으면 거절한다 (TEXT의 금액 0을 이어받지 않음)")
   void toFineRule_textToMoneyWithoutAmount_rejected() {
-    assertValidationFailed(() -> fine(FineType.MONEY, null, null).toFineRule(TEXT_COFFEE));
+    assertFineRuleRejected(() -> fine(FineType.MONEY, null, null).toFineRule(TEXT_COFFEE));
   }
 
   @Test

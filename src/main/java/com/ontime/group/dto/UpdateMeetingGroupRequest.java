@@ -90,12 +90,20 @@ public record UpdateMeetingGroupRequest(
         longitude != null ? longitude : current.getLongitude());
   }
 
-  /** 보낸 값으로 바꾼 지각/결석 규칙. 바뀐 뒤 결석 판정 시간이 유예시간보다 길지 않으면 {@code VALIDATION_FAILED}. */
+  /**
+   * 보낸 값으로 바꾼 지각/결석 규칙. 바뀐 뒤 결석 판정 시간이 유예시간보다 길지 않으면 {@code VALIDATION_FAILED} 이고, 메시지는
+   * 생성과 같은 {@code absentAfterLongerThanGrace: 결석 판정 시간은 유예시간보다 길어야 해요.} 이다.
+   */
   public ArrivalRule toArrivalRule(ArrivalRule current) {
+    int grace = graceMinutes != null ? graceMinutes : current.getGraceMinutes();
+    int absentAfter =
+        absentAfterMinutes != null ? absentAfterMinutes : current.getAbsentAfterMinutes();
+    // ArrivalRule.of 도 같은 검사를 하지만(최종 방어) 기본 메시지만 준다. 사용자 안내 문구는 여기서 먼저 검사해 준다.
+    if (absentAfter <= grace) {
+      throw absentRuleViolated();
+    }
     return ArrivalRule.of(
-        graceMinutes != null ? graceMinutes : current.getGraceMinutes(),
-        absentAfterMinutes != null ? absentAfterMinutes : current.getAbsentAfterMinutes(),
-        arrivalRadiusM != null ? arrivalRadiusM : current.getArrivalRadiusM());
+        grace, absentAfter, arrivalRadiusM != null ? arrivalRadiusM : current.getArrivalRadiusM());
   }
 
   /**
@@ -103,7 +111,8 @@ public record UpdateMeetingGroupRequest(
    * 값은 버린다.
    *
    * <p>종류를 바꾸지 않으면 보내지 않은 값은 현재 값을 따른다. 종류를 바꾸면(MONEY ↔ TEXT) 이전 종류에는 새 종류의 값이 없으므로
-   * 새 종류의 값을 같이 보내야 한다. 없으면 {@code VALIDATION_FAILED}.
+   * 새 종류의 값을 같이 보내야 한다. 없으면 {@code VALIDATION_FAILED} 이고, 메시지는 생성과 같은 {@code fineRuleComplete:
+   * 벌금은 1원~1,000,000원, 벌칙은 100자 이내로 입력해 주세요.} 이다.
    */
   public FineRule toFineRule(FineRule current) {
     FineType type = fineType != null ? fineType : current.getFineType();
@@ -114,17 +123,34 @@ public record UpdateMeetingGroupRequest(
         if (amount == null
             || amount < CreateMeetingGroupRequest.MIN_FINE_AMOUNT
             || amount > CreateMeetingGroupRequest.MAX_FINE_AMOUNT) {
-          throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+          throw fineRuleViolated();
         }
         yield FineRule.money(amount);
       }
       case TEXT -> {
         String text = penaltyText != null ? penaltyText : sameType ? current.getPenaltyText() : null;
         if (text == null || text.isBlank() || text.length() > FineRule.PENALTY_TEXT_MAX_LENGTH) {
-          throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+          throw fineRuleViolated();
         }
         yield FineRule.text(text);
       }
     };
+  }
+
+  /** 생성의 {@code @AssertTrue} 실패 응답과 같은 "필드 이름: 문구" 형식의 메시지. */
+  private static BusinessException absentRuleViolated() {
+    return new BusinessException(
+        ErrorCode.VALIDATION_FAILED,
+        CreateMeetingGroupRequest.ABSENT_RULE_FIELD
+            + ": "
+            + CreateMeetingGroupRequest.ABSENT_RULE_MESSAGE);
+  }
+
+  private static BusinessException fineRuleViolated() {
+    return new BusinessException(
+        ErrorCode.VALIDATION_FAILED,
+        CreateMeetingGroupRequest.FINE_RULE_FIELD
+            + ": "
+            + CreateMeetingGroupRequest.FINE_RULE_MESSAGE);
   }
 }

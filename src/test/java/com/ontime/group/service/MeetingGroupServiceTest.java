@@ -387,6 +387,7 @@ class MeetingGroupServiceTest {
     // when & then
     assertThatThrownBy(() -> service.update(USER_ID, GROUP_ID, request))
         .isInstanceOf(BusinessException.class)
+        .hasMessage("absentAfterLongerThanGrace: 결석 판정 시간은 유예시간보다 길어야 해요.")
         .extracting("errorCode")
         .isEqualTo(ErrorCode.VALIDATION_FAILED);
     assertThat(group.getName()).isEqualTo("금요일 모임");

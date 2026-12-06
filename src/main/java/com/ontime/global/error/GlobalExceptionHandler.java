@@ -12,11 +12,15 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+  /**
+   * 메시지는 예외의 메시지를 쓴다. {@code new BusinessException(code)} 는 {@code code} 의 기본 메시지를, {@code new
+   * BusinessException(code, message)} 는 더 구체적인 안내 문구(사용자에게 그대로 보여줄 한국어)를 가진다.
+   */
   @ExceptionHandler(BusinessException.class)
   public ResponseEntity<ErrorResponse> handleBusiness(BusinessException e) {
     ErrorCode code = e.getErrorCode();
     return ResponseEntity.status(code.getStatus())
-        .body(new ErrorResponse(code.name(), code.getMessage()));
+        .body(new ErrorResponse(code.name(), e.getMessage()));
   }
 
   /** 낙관적 락 충돌(@Version). 먼저 커밋된 변경을 지키고 나중 요청은 다시 시도하게 한다. */
