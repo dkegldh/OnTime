@@ -48,6 +48,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -214,8 +215,11 @@ class AttendanceDeadlineConcurrencyTest {
             () -> meetingService.arrive(owner.getId(), meeting.getId(), request),
             () -> attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE));
 
-    // then: @Version 이 없으면 도착이 LATE를 덮어써 성공한다
-    assertThat(arriveResult).isInstanceOf(OptimisticLockingFailureException.class);
+    // then: @Version 이 없으면 도착이 LATE를 덮어써 성공한다. 예외 핸들러는 하위 타입
+    // ObjectOptimisticLockingFailureException 만 409 CONCURRENT_UPDATE 로 바꾸므로 하위 타입까지 본다.
+    // (스케줄러 쪽은 응답이 없다. AttendanceDeadlineScheduler 는 회차 처리 실패를 모두 회차 단위로 넘기고 다음 실행에서
+    // 다시 처리하되, 부모 타입 OptimisticLockingFailureException 이면 예상된 충돌로 보고 info 로그만 남기므로 부모 타입까지 본다)
+    assertThat(arriveResult).isInstanceOf(ObjectOptimisticLockingFailureException.class);
     assertThat(savedAttendance().getStatus()).isEqualTo(AttendanceStatus.LATE);
     // 사용자가 다시 누르면 LATE → LATE_ARRIVED
     meetingService.arrive(owner.getId(), meeting.getId(), request);
