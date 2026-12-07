@@ -62,6 +62,7 @@
 ### Phase 6. 심화
 목표: 포트폴리오 트러블슈팅 글 만들기 (문제 재현 → 원인 → 해결 → 수치)
 - [x] 동시성: 도착 버튼 vs 스케줄러 낙관적 락, 동시성 테스트 (#63: `AttendanceDeadlineConcurrencyTest` 의 도착 쪽 검증을 409로 바뀌는 하위 타입 `ObjectOptimisticLockingFailureException` 으로 좁힘. 스케줄러 쪽은 응답이 없고 `AttendanceDeadlineScheduler` 가 회차 처리 실패를 모두 회차 단위로 넘기되, 부모 타입 `OptimisticLockingFailureException` 이면 예상된 충돌로 info 로그만 남기므로 부모 타입까지 확인. `ArriveConcurrentUpdateResponseTest` 가 바깥 트랜잭션 없이 MockMvc 요청 경로에서 409 `CONCURRENT_UPDATE` 응답, LATE 유지, 재시도 시 LATE_ARRIVED 를 확인)
+- [ ] 결석 직전 도착 충돌의 안내 문구 (#63 에서 발견: 결석 시각 직전(예: 10:59:59)에 도착이 READY 를 읽은 사이 스케줄러가 결석 시각에 ABSENT + 결석비를 먼저 커밋하면, 도착은 409 `CONCURRENT_UPDATE` "다시 시도해 주세요"를 받지만 재시도는 이미 ABSENT 라 `INVALID_STATE` 로 거절됨. 안내가 실제와 맞지 않음. 충돌 뒤 다시 읽어 결석이면 다른 ErrorCode 로 응답할지 등 방식은 이슈에서 정하고, `ArriveConcurrentUpdateResponseTest` 와 같은 방식으로 재현 테스트 추가)
 - [ ] 중복 요청 방지: `Idempotency-Key` + Redis
 - [ ] 다중 인스턴스 스케줄러: ShedLock
 - [ ] 조회 성능: N+1 해결, 인덱스, k6 부하 테스트 전후 비교
