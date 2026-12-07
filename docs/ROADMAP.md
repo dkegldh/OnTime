@@ -3,7 +3,7 @@
 > 단계가 끝날 때마다 체크하고, 현재 단계를 갱신합니다.
 > 각 하위 항목은 GitHub 이슈 하나 단위입니다.
 
-**현재 단계: Phase 5**
+**현재 단계: Phase 6**
 
 ### Phase 0. 초기 세팅 ✅
 - [x] Docker Compose(PostgreSQL, Redis), 공통 예외 처리, Swagger, 헬스 체크
@@ -61,7 +61,7 @@
 
 ### Phase 6. 심화
 목표: 포트폴리오 트러블슈팅 글 만들기 (문제 재현 → 원인 → 해결 → 수치)
-- [ ] 동시성: 도착 버튼 vs 스케줄러 낙관적 락, 동시성 테스트 (`AttendanceDeadlineConcurrencyTest` 의 도착 쪽 결과는 부모 타입 `OptimisticLockingFailureException` 까지만 확인함. 핸들러는 `ObjectOptimisticLockingFailureException` 만 409로 바꾸므로 도착 쪽은 하위 타입까지 확인할 것)
+- [x] 동시성: 도착 버튼 vs 스케줄러 낙관적 락, 동시성 테스트 (#63: `AttendanceDeadlineConcurrencyTest` 의 도착 쪽 검증을 409로 바뀌는 하위 타입 `ObjectOptimisticLockingFailureException` 으로 좁힘. 스케줄러 쪽은 `AttendanceDeadlineScheduler` 가 부모 타입을 잡으므로 부모 타입 유지. `ArriveConcurrentUpdateResponseTest` 가 바깥 트랜잭션 없이 MockMvc 요청 경로에서 409 `CONCURRENT_UPDATE` 응답, LATE 유지, 재시도 시 LATE_ARRIVED 를 확인)
 - [ ] 중복 요청 방지: `Idempotency-Key` + Redis
 - [ ] 다중 인스턴스 스케줄러: ShedLock
 - [ ] 조회 성능: N+1 해결, 인덱스, k6 부하 테스트 전후 비교
