@@ -26,6 +26,7 @@ import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
 import com.ontime.user.repository.UserRepository;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -124,21 +126,59 @@ class ArriveConcurrentUpdateResponseTest {
   }
 
   /**
-   * 다음 한 번의 도착 조회({@code findWithUserByMeetingIdAndUserId})만, 실제 조회를 마친 뒤 {@code loaded} 를 열고 {@code
-   * resume} 이 열릴 때까지 멈추게 한다. 그 뒤 조회는 그대로 실제 repository 로 간다.
+   * 도착 요청을 보내고, 그 요청이 참석 행 READY(v0)를 읽은 직후 멈춘 사이 스케줄러가 같은 행을 LATE(v1)로 커밋하게 한 뒤 도착을
+   * 이어서 진행시킨다. 도착은 바깥 트랜잭션 없이 서비스의 {@code @Transactional} 이 스스로 커밋한다.
    *
-   * <p>repository 는 인터페이스 프록시라 {@code callRealMethod} 를 쓸 수 없다. {@code @MockitoSpyBean} 이 프록시 spy 에
-   * 걸어 둔 기본 응답(실제 빈으로 위임)으로 실제 조회를 한다.
+   * <p>멈추는 지점은 다음 한 번의 {@code findWithUserByMeetingIdAndUserId} 다. 그 뒤 조회(재시도)는 그대로 실제
+   * repository 로 간다. 도착이 조회 전에 실패해도(인증 실패 등) 대기가 풀려 실제 원인이 {@code arrival.get()} 에서 드러나고,
+   * 중간에 실패해도 도착 스레드를 풀어 둔다.
+   *
+   * @return 도착 요청의 결과
+   */
+  private ResultActions arriveWhileSchedulerCommitsLate() throws Exception {
+    CountDownLatch loaded = new CountDownLatch(1);
+    CountDownLatch resume = new CountDownLatch(1);
+    pauseNextArrivalLoad(loaded, resume);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<ResultActions> arrival =
+          executor.submit(
+              () -> {
+                try {
+                  return arrive();
+                } finally {
+                  loaded.countDown();
+                }
+              });
+      assertThat(loaded.await(30, TimeUnit.SECONDS)).isTrue();
+      attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE);
+      resume.countDown();
+      return arrival.get(30, TimeUnit.SECONDS);
+    } finally {
+      resume.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  /**
+   * 다음 한 번의 도착 조회만, 실제 조회를 마친 뒤 {@code loaded} 를 열고 {@code resume} 이 열릴 때까지 멈추게 한다.
+   *
+   * <p>repository 는 인터페이스 프록시라 {@code callRealMethod} 를 쓸 수 없다. Spring Framework 7.1 의 {@code
+   * MockitoSpyBeanOverrideHandler} 가 JDK 프록시 spy 의 기본 응답으로 {@code AdditionalAnswers.delegatesTo(실제 빈)} 을
+   * 걸어 두므로, 그 기본 응답으로 실제 조회를 한다. 업그레이드로 이 구현이 바뀌어 기본 응답이 위임하지 않게 되면 원인을 알기 어려운
+   * 실패(null 조회) 대신 아래 검사에서 바로 실패한다.
    */
   private void pauseNextArrivalLoad(CountDownLatch loaded, CountDownLatch resume) {
+    Answer<?> delegateToRealBean =
+        Mockito.mockingDetails(attendanceRepository).getMockCreationSettings().getDefaultAnswer();
+    assertThat(delegateToRealBean)
+        .as("@MockitoSpyBean 의 프록시 spy 기본 응답이 실제 빈으로 위임해야 한다")
+        .isNotSameAs(Mockito.RETURNS_DEFAULTS)
+        .isNotSameAs(Mockito.CALLS_REAL_METHODS);
     AtomicBoolean paused = new AtomicBoolean(false);
     doAnswer(
             invocation -> {
-              Object result =
-                  Mockito.mockingDetails(attendanceRepository)
-                      .getMockCreationSettings()
-                      .getDefaultAnswer()
-                      .answer(invocation);
+              Object result = delegateToRealBean.answer(invocation);
               if (paused.compareAndSet(false, true)) {
                 loaded.countDown();
                 assertThat(resume.await(30, TimeUnit.SECONDS)).isTrue();
@@ -163,22 +203,13 @@ class ArriveConcurrentUpdateResponseTest {
   @Test
   @DisplayName("도착 요청이 READY를 읽은 뒤 스케줄러가 먼저 LATE로 커밋하면, 도착 요청은 409 CONCURRENT_UPDATE를 받고 LATE가 남는다")
   void arrive_schedulerCommitsAfterArrivalLoaded_respondsConcurrentUpdate() throws Exception {
-    // given: 유예가 지났고 결석 전. 도착 요청이 READY(v0)를 읽은 직후 멈추게 한다
+    // given: 유예가 지났고 결석 전
     clock.setInstant(AFTER_GRACE);
-    CountDownLatch loaded = new CountDownLatch(1);
-    CountDownLatch resume = new CountDownLatch(1);
-    pauseNextArrivalLoad(loaded, resume);
-    ExecutorService executor = Executors.newSingleThreadExecutor();
 
-    // when: 도착이 멈춘 사이 스케줄러가 LATE(v1)로 커밋하고, 도착이 READY → LATE_ARRIVED 를 커밋하려 한다
-    Future<ResultActions> arrival = executor.submit(this::arrive);
-    assertThat(loaded.await(30, TimeUnit.SECONDS)).isTrue();
-    attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE);
-    resume.countDown();
-    ResultActions result = arrival.get(30, TimeUnit.SECONDS);
-    executor.shutdown();
+    // when: 도착이 READY(v0)를 읽은 뒤 스케줄러가 LATE(v1)로 커밋하고, 도착이 READY → LATE_ARRIVED 를 커밋하려 한다
+    ResultActions result = arriveWhileSchedulerCommitsLate();
 
-    // then: @Version 이 없으면 도착이 LATE를 덮어써 200, 충돌이 409로 바뀌지 않으면 500이다
+    // then: @Version 이 없으면 도착이 LATE를 덮어써 200이고, 충돌이 409로 바뀌지 않으면 요청 처리 중 예외가 그대로 던져진다
     result
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CONCURRENT_UPDATE"))
@@ -196,16 +227,7 @@ class ArriveConcurrentUpdateResponseTest {
   void arrive_retryAfterConcurrentUpdate_becomesLateArrived() throws Exception {
     // given: 위와 같은 충돌로 도착 요청이 409를 받았다
     clock.setInstant(AFTER_GRACE);
-    CountDownLatch loaded = new CountDownLatch(1);
-    CountDownLatch resume = new CountDownLatch(1);
-    pauseNextArrivalLoad(loaded, resume);
-    ExecutorService executor = Executors.newSingleThreadExecutor();
-    Future<ResultActions> arrival = executor.submit(this::arrive);
-    assertThat(loaded.await(30, TimeUnit.SECONDS)).isTrue();
-    attendanceDeadlineService.process(meeting.getId(), AFTER_GRACE);
-    resume.countDown();
-    arrival.get(30, TimeUnit.SECONDS).andExpect(status().isConflict());
-    executor.shutdown();
+    arriveWhileSchedulerCommitsLate().andExpect(status().isConflict());
 
     // when: 사용자가 1분 뒤 다시 누른다 (결석 시각 11:00Z 전)
     Instant retryAt = Instant.parse("2026-12-31T10:11:00Z");
@@ -219,6 +241,7 @@ class ArriveConcurrentUpdateResponseTest {
         .andExpect(jsonPath("$.arrivedAt").value("2026-12-31T10:11:00Z"));
     Map<String, Object> row = attendanceRow();
     assertThat(row.get("status")).isEqualTo("LATE_ARRIVED");
+    assertThat(((Timestamp) row.get("arrived_at")).toInstant()).isEqualTo(retryAt);
     assertThat(row.get("version")).isEqualTo(2L);
   }
 }
