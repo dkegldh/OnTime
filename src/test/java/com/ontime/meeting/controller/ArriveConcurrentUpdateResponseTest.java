@@ -169,12 +169,12 @@ class ArriveConcurrentUpdateResponseTest {
    * 실패(null 조회) 대신 아래 검사에서 바로 실패한다.
    */
   private void pauseNextArrivalLoad(CountDownLatch loaded, CountDownLatch resume) {
+    // stub 을 걸기 전에, 기본 응답으로 한 조회가 실제 행을 돌려주는지 본다. (위임이 아니면 비어 있다)
+    assertThat(attendanceRepository.findWithUserByMeetingIdAndUserId(meeting.getId(), owner.getId()))
+        .as("@MockitoSpyBean 의 프록시 spy 기본 응답이 실제 빈으로 위임해야 한다")
+        .isPresent();
     Answer<?> delegateToRealBean =
         Mockito.mockingDetails(attendanceRepository).getMockCreationSettings().getDefaultAnswer();
-    assertThat(delegateToRealBean)
-        .as("@MockitoSpyBean 의 프록시 spy 기본 응답이 실제 빈으로 위임해야 한다")
-        .isNotSameAs(Mockito.RETURNS_DEFAULTS)
-        .isNotSameAs(Mockito.CALLS_REAL_METHODS);
     AtomicBoolean paused = new AtomicBoolean(false);
     doAnswer(
             invocation -> {
