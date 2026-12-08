@@ -112,7 +112,8 @@ class AttendanceButtonServiceTest {
     try {
       // when & then
       assertThatThrownBy(() -> attendanceButtonService.arrive(USER_ID, MEETING_ID, REQUEST))
-          .isInstanceOf(IllegalStateException.class);
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("트랜잭션 밖에서");
       verify(meetingService, never()).arrive(USER_ID, MEETING_ID, REQUEST);
     } finally {
       TransactionSynchronizationManager.setActualTransactionActive(false);
