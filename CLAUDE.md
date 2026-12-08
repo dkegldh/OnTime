@@ -109,6 +109,7 @@ com.ontime
 
 - 서비스 클래스에 `@Transactional(readOnly = true)` 를 붙이고, 쓰기 메서드에만 `@Transactional` 을 붙입니다.
   - 예외: DB를 쓰지 않는 서비스(Redis 전용, 예: `AuthTokenService`)에는 붙이지 않습니다. 붙이면 요청마다 쓰지 않는 DB 커넥션을 잡습니다. 원자성은 Redis 명령(`GETDEL` 등)으로 얻고, 클래스 주석에 이유를 적습니다.
+  - 예외: 낙관적 락 충돌 시 다른 서비스를 새 트랜잭션으로 다시 부르는 재시도 계층(예: `AttendanceButtonService`)에는 붙이지 않습니다. 충돌은 커밋 때 나므로, 붙이면 재시도가 롤백 표시된 같은 트랜잭션 안에서 돕니다. 클래스 주석에 이유를 적습니다.
 - 컨트롤러에는 트랜잭션을 걸지 않습니다. `spring.jpa.open-in-view=false` 입니다.
 
 ## 도메인 규칙 (반드시 지킬 것)
