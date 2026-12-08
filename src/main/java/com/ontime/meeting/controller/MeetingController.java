@@ -6,6 +6,7 @@ import com.ontime.meeting.dto.ArriveRequest;
 import com.ontime.meeting.dto.AttendanceResponse;
 import com.ontime.meeting.dto.MeetingDetailResponse;
 import com.ontime.meeting.dto.MeetingSummary;
+import com.ontime.meeting.service.AttendanceButtonService;
 import com.ontime.meeting.service.MeetingService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MeetingController {
 
   private final MeetingService meetingService;
+  private final AttendanceButtonService attendanceButtonService;
 
   @Operation(summary = "그룹의 회차 목록", description = "id 오름차순 커서 페이지네이션. 내 참석 상태를 같이 줍니다.")
   @GetMapping("/meeting-groups/{groupId}/meetings")
@@ -55,7 +57,7 @@ public class MeetingController {
   @PostMapping("/meetings/{meetingId}/depart")
   public AttendanceResponse depart(
       @Parameter(hidden = true) @LoginUser Long userId, @PathVariable Long meetingId) {
-    return meetingService.depart(userId, meetingId);
+    return attendanceButtonService.depart(userId, meetingId);
   }
 
   @Operation(
@@ -68,6 +70,6 @@ public class MeetingController {
       @Parameter(hidden = true) @LoginUser Long userId,
       @PathVariable Long meetingId,
       @Valid @RequestBody ArriveRequest request) {
-    return meetingService.arrive(userId, meetingId, request);
+    return attendanceButtonService.arrive(userId, meetingId, request);
   }
 }
