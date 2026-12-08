@@ -54,9 +54,22 @@ case "$file" in
       add "비밀값을 설정 파일에 직접 적지 마세요. 환경 변수로 받으세요: \${JWT_SECRET}" \
         "$(find_code -i '(password|secret|client-secret|secret-key|api-key)[[:space:]]*[:=][[:space:]]*[^[:space:]$#]' | grep -v '\${' || true)"
     fi
-    if [[ "$name" != *local* && "$name" != *test* ]]; then
-      add "운영에 적용될 수 있는 설정에서 ddl-auto update/create 를 쓰지 마세요. (local/test 프로필에서만)" \
-        "$(find_code -i 'ddl-auto[[:space:]]*[:=][[:space:]]*(update|create)')"
+    # 스키마는 Flyway 가 만든다(#67). local/test 프로필도 예외가 아니다: local 이 공통 설정의 validate 를 update 로 덮으면
+    # Hibernate 가 Flyway 몰래 스키마를 바꿔, 마이그레이션에 빠진 변경이 로컬에서만 돌아가는 것처럼 보인다.
+    add "ddl-auto 는 모든 환경에서 validate 입니다. 스키마 변경은 새 Flyway 마이그레이션(db/migration/V{n}__설명.sql)으로 하세요." \
+      "$(find_code -i 'ddl-auto[[:space:]]*[:=][[:space:]]*(update|create|create-drop)')"
+    ;;
+
+  */src/main/resources/db/migration/*.sql)
+    # develop 에 들어간 마이그레이션은 팀 DB와 다른 로컬 DB에 이미 적용됐다. 고치면 Flyway 체크섬이 달라져 애플리케이션이 뜨지 않는다.
+    # (아직 develop 에 없는, 이 브랜치에서 새로 만든 파일은 고쳐도 된다)
+    root=$(git -C "$(dirname -- "$file")" rev-parse --show-toplevel 2>/dev/null) || root=""
+    if [[ -n "$root" ]]; then
+      rel=${file#"$root"/}
+      if git -C "$root" cat-file -e "origin/develop:$rel" 2>/dev/null \
+        && ! git -C "$root" diff --quiet origin/develop -- "$rel" 2>/dev/null; then
+        errs+=("- develop 에 들어간(이미 적용된) 마이그레이션은 고치지 마세요. git checkout origin/develop -- $rel 로 되돌리고, 바꿀 내용은 새 파일(V{다음 번호}__설명.sql)로 추가하세요.")
+      fi
     fi
     ;;
 esac

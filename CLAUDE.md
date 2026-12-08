@@ -12,7 +12,7 @@
 | 구현을 마친 뒤 리뷰 | `code-reviewer`, `test-auditor` 에이전트 |
 | 전체 테스트 실행 | `test-runner` 에이전트 |
 
-`.claude/hooks/` 의 hook이 일부 규칙(Clock, `@Setter`, `@Disabled`, 원장 수정, 비밀값, push/merge 제한)을 자동으로 검사합니다.
+`.claude/hooks/` 의 hook이 일부 규칙(Clock, `@Setter`, `@Disabled`, 원장 수정, 비밀값, `ddl-auto`, `develop` 에 들어간 마이그레이션 수정, push/merge 제한)을 자동으로 검사합니다.
 hook이 막으면 우회하지 말고 메시지대로 고칩니다.
 
 ## 프로젝트
