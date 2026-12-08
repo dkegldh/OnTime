@@ -5,8 +5,6 @@ spring:
     # 기본값은 docker-compose.yml 의 로컬 전용 비밀번호
     password: ${DB_PASSWORD:ontime}
   jpa:
-    hibernate:
-      ddl-auto: update
     properties:
       hibernate:
         format_sql: true

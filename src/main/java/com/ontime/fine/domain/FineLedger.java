@@ -37,7 +37,7 @@ import org.hibernate.annotations.Immutable;
  *   <li>납부는 특정 CHARGE 에 묶지 않고 사용자 잔액에서 빼는 {@code type = PAYMENT} 행이다. (실제 결제가 아니라 방장의 기록)
  *   <li>잔액은 저장하지 않고 계산한다: {@code CHARGE 합 − WAIVE 합 − PAYMENT 합}
  *   <li>참석 행당 지각/결석 CHARGE는 하나다. 애플리케이션 검사와 별도로 부분 유니크 인덱스 {@value
- *       #UNIQUE_CHARGE_PER_ATTENDANCE} 가 막는다. 이 인덱스는 {@code db/after-hibernate-ddl.sql} 에서 만든다. (JPA {@code
+ *       #UNIQUE_CHARGE_PER_ATTENDANCE} 가 막는다. 이 인덱스는 {@code db/migration/V1__init_schema.sql} 에서 만든다. (JPA {@code
  *       @Index(unique = true)} 는 UNIQUE 제약으로 만들어져 {@code WHERE} 를 붙일 수 없다)
  *   <li>{@code created_at} 은 auditing 대신 부과를 판정한 서버 시각을 그대로 넣는다. ({@code updated_at} 은 없음)
  * </ul>
@@ -70,10 +70,10 @@ import org.hibernate.annotations.Immutable;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class FineLedger {
 
-  /** 참석 행당 CHARGE 1행을 보장하는 부분 유니크 인덱스 이름. ({@code db/after-hibernate-ddl.sql}) */
+  /** 참석 행당 CHARGE 1행을 보장하는 부분 유니크 인덱스 이름. ({@code db/migration/V1__init_schema.sql}) */
   public static final String UNIQUE_CHARGE_PER_ATTENDANCE = "uk_fine_ledger_charge_attendance";
 
-  /** CHARGE 당 WAIVE 1행을 보장하는 부분 유니크 인덱스 이름. ({@code db/after-hibernate-ddl.sql}) */
+  /** CHARGE 당 WAIVE 1행을 보장하는 부분 유니크 인덱스 이름. ({@code db/migration/V1__init_schema.sql}) */
   public static final String UNIQUE_WAIVE_PER_CHARGE = "uk_fine_ledger_waive_ref";
 
   @Id

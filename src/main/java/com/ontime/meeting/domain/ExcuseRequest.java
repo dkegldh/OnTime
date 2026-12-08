@@ -32,7 +32,7 @@ import org.hibernate.annotations.OnDeleteAction;
  *   <li>신청·승인·거절·취소는 모두 빠지기 마감(약속 24시간 전) 정각 전까지만 할 수 있다. ({@link Meeting#isExcuseClosedAt})
  *   <li>마감까지 처리되지 않은 신청은 {@code PENDING} 으로 남고, 응답에서 {@code EXPIRED} 로 보여준다. ({@link #stateAt})
  *   <li>참석 행당 {@code PENDING} 신청은 하나다. 부분 유니크 인덱스 {@value #UNIQUE_PENDING_PER_ATTENDANCE} 가 막는다.
- *       ({@code db/after-hibernate-ddl.sql}) 거절·취소된 신청은 남기고 다시 신청할 수 있다.
+ *       ({@code db/migration/V1__init_schema.sql}) 거절·취소된 신청은 남기고 다시 신청할 수 있다.
  *   <li>그룹을 나가 시작 전 회차의 참석 행이 지워지면 신청도 DB가 함께 지운다({@code ON DELETE CASCADE}). 참석 행 삭제는
  *       벌크 JPQL이라 JPA cascade가 동작하지 않기 때문이다.
  *   <li>승인·거절·취소가 동시에 오면 {@code @Version} 으로 하나만 성공한다.
@@ -54,7 +54,7 @@ import org.hibernate.annotations.OnDeleteAction;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ExcuseRequest extends BaseTimeEntity {
 
-  /** 참석 행당 PENDING 신청 1개를 보장하는 부분 유니크 인덱스 이름. ({@code db/after-hibernate-ddl.sql}) */
+  /** 참석 행당 PENDING 신청 1개를 보장하는 부분 유니크 인덱스 이름. ({@code db/migration/V1__init_schema.sql}) */
   public static final String UNIQUE_PENDING_PER_ATTENDANCE = "uk_excuse_requests_pending_attendance";
 
   /** 참석 행 FK 이름. 신청 저장 중 참석 행이 지워지면(그룹 나가기) 이 제약 위반이 난다. */

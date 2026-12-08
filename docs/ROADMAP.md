@@ -64,10 +64,11 @@
 - [x] 동시성: 도착 버튼 vs 스케줄러 낙관적 락, 동시성 테스트 (#63: `AttendanceDeadlineConcurrencyTest` 의 도착 쪽 검증을 409로 바뀌는 하위 타입 `ObjectOptimisticLockingFailureException` 으로 좁힘. 스케줄러 쪽은 응답이 없고 `AttendanceDeadlineScheduler` 가 회차 처리 실패를 모두 회차 단위로 넘기되, 부모 타입 `OptimisticLockingFailureException` 이면 예상된 충돌로 info 로그만 남기므로 부모 타입까지 확인. `ArriveConcurrentUpdateResponseTest` 가 바깥 트랜잭션 없이 MockMvc 요청 경로에서 409 `CONCURRENT_UPDATE` 응답, LATE 유지, 재시도 시 LATE_ARRIVED 를 확인)
 - [x] 결석 직전 도착 충돌의 안내 문구 (#65: 출발도 같은 원인이라 함께 처리. 충돌하면 `AttendanceButtonService` 가 새 트랜잭션으로 한 번 다시 판정해 그 시점에 처음 누른 것과 같은 응답을 줌. 유예 뒤 도착 충돌은 바로 LATE_ARRIVED, 결석 직전 도착·유예 끝 직전 출발 충돌은 바로 `INVALID_STATE`, 재판정도 충돌하면 409 `CONCURRENT_UPDATE`. `AttendanceButtonConflictTest` 가 MockMvc 요청 경로에서 확인)
 - [ ] 중복 요청 방지: `Idempotency-Key` + Redis
+- [ ] 스키마 계약 테스트 (#67 후속: `ddl-auto: validate` 는 테이블·컬럼·타입만 보고 제약·인덱스는 보지 않음. 코드가 판별에 쓰는 이름은 #67 까지 테스트가 확정 검증하지만, 이름이 자동으로 붙는 enum CHECK 6개(`attendances_status_check` 등)와 Hibernate 자동 이름 FK 12개(`FK3i5ab...` 등)는 마이그레이션에서 빠져도 통과함. `pg_constraint`/`pg_indexes` 로 한 번에 확인하는 테스트. 첫 V2 마이그레이션(ShedLock) 전에)
 - [ ] 다중 인스턴스 스케줄러: ShedLock
 - [ ] 조회 성능: N+1 해결, 인덱스, k6 부하 테스트 전후 비교
 - [ ] 실시간 상태: 폴링 → SSE 전환
-- [ ] 스키마 관리: `ddl-auto` → Flyway 전환 (`db/after-hibernate-ddl.sql` 의 부분 유니크 인덱스도 마이그레이션으로 옮기고, 테스트가 확인하는 제약 이름 `fine_ledger_type_check` 등은 유지)
+- [x] 스키마 관리: `ddl-auto` → Flyway 전환 (#67: `V1__init_schema.sql` 에 Hibernate 스키마와 부분 유니크 인덱스를 옮기고 `ddl-auto: validate`. 전후 `pg_dump --schema-only` 가 Flyway 기록 테이블 말고 같음을 확인. Hibernate create 스크립트는 `invite_codes.group_id` 유니크 제약 이름을 빠뜨려 직접 붙임)
 
 ### Phase 7. 배포
 - [ ] Docker 이미지 빌드, GitHub Actions CI (테스트 자동 실행)

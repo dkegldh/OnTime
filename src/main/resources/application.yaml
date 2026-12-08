@@ -3,18 +3,14 @@ spring:
     active: local
   jpa:
     open-in-view: false
-    # Hibernate DDL(ddl-auto) 뒤에 sql.init 스크립트를 돌린다. (JPA로 만들 수 없는 부분 유니크 인덱스 등)
-    defer-datasource-initialization: true
+    hibernate:
+      # 스키마는 Flyway 마이그레이션(db/migration)이 만든다. Hibernate 는 엔티티와 테이블·컬럼·타입이 맞는지만 보고,
+      # 어긋나면 애플리케이션이 뜨지 않는다. (제약·인덱스는 보지 않는다)
+      ddl-auto: validate
     properties:
       hibernate:
         jdbc.time_zone: UTC
         default_batch_fetch_size: 100
-
-  sql:
-    init:
-      # 내장 DB가 아니어도 스크립트를 실행한다. 스크립트가 실패하면 애플리케이션이 뜨지 않는다(continue-on-error: false).
-      mode: always
-      schema-locations: classpath:db/after-hibernate-ddl.sql
 
 springdoc:
   swagger-ui:
