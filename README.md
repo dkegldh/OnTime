@@ -24,6 +24,17 @@ docker compose up -d   # PostgreSQL, Redis
 
 Swagger: http://localhost:8080/swagger-ui.html
 
+### 스키마 관리 (Flyway)
+
+- 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration/V{n}__설명.sql`)이 애플리케이션 시작 때 만듭니다. Hibernate 는 `ddl-auto: validate` 로 엔티티와 테이블·컬럼·타입이 맞는지만 확인하고, 어긋나면 애플리케이션이 뜨지 않습니다. (제약·인덱스는 확인하지 않음)
+- 스키마를 바꿀 때는 새 마이그레이션 파일을 추가합니다. 이미 적용된 파일을 고치면 체크섬이 달라져 Flyway 가 시작을 거부합니다.
+- `V1__init_schema.sql` 은 Flyway 전환(#67) 전 Hibernate `ddl-auto` 가 만들던 스키마와 부분 유니크 인덱스를 그대로 옮긴 것입니다. 두 방식으로 만든 DB의 `pg_dump --schema-only` 가 Flyway 기록 테이블 말고는 같은 것을 확인했습니다.
+- Flyway 전환 전에 만든 로컬 DB는 테이블은 있지만 Flyway 기록이 없어 애플리케이션이 뜨지 않습니다. 한 번 초기화합니다(로컬 데이터는 지워짐).
+
+  ```bash
+  docker compose down -v && docker compose up -d
+  ```
+
 ## ERD
 
 시각은 `TIMESTAMPTZ`(UTC 저장)입니다. 날짜(`DATE`)와 만나는 시각(`TIME`)은 KST 기준 값입니다.
@@ -248,7 +259,7 @@ erDiagram
   - **만료는 저장하지 않습니다.** `PENDING` 이고 서버 시각이 마감 이후면 응답에서 `EXPIRED` 로 보여줍니다. 스케줄러로 저장해도 실행 간격(1분)만큼의 틈은 남아 시각 검사가 어차피 필요하고, 경계에서 승인·취소와 스케줄러가 부딪히는 경우만 늘기 때문입니다. (저장된 상태 + 서버 시각으로 지금 상태를 판정하는 것은 도착의 지각 판정, "시작 전 회차"와 같은 방식)
 - 승인은 신청 `PENDING → APPROVED` 와 참석 `READY → EXCUSED` 를 한 트랜잭션에서 바꿉니다. 참석 전이 검사는 `Attendance.excuse(now)` 에 있습니다. 방장은 자기 신청도 승인할 수 있습니다.
 - 승인된 신청은 취소할 수 없습니다. (빠지기 철회는 범위 밖)
-- 부분 유니크 인덱스 `uk_excuse_requests_pending_attendance` = `(attendance_id) WHERE status = 'PENDING'`: 참석 행당 대기 신청은 하나입니다. 거절·취소된 신청은 남기고 다시 신청할 수 있습니다. 같은 참석 행의 신청이 동시에 와도 하나만 저장되고, 나머지는 `409 EXCUSE_ALREADY_REQUESTED` 입니다. (`db/after-hibernate-ddl.sql`)
+- 부분 유니크 인덱스 `uk_excuse_requests_pending_attendance` = `(attendance_id) WHERE status = 'PENDING'`: 참석 행당 대기 신청은 하나입니다. 거절·취소된 신청은 남기고 다시 신청할 수 있습니다. 같은 참석 행의 신청이 동시에 와도 하나만 저장되고, 나머지는 `409 EXCUSE_ALREADY_REQUESTED` 입니다. (`db/migration/V1__init_schema.sql`)
 - CHECK `chk_excuse_requests_decided`: `PENDING` 이면 `decided_at` 이 없고, 처리된 신청이면 있습니다.
 - `attendance_id` FK `fk_excuse_requests_attendance` 는 `ON DELETE CASCADE` 입니다. 그룹을 나가 시작 전 회차의 참석 행을 지우면(벌크 삭제라 JPA cascade가 동작하지 않음) 신청도 DB가 함께 지웁니다.
   - 신청 검사 뒤 나가기가 먼저 커밋되면 신청 저장이 FK 위반으로 실패하고 `403 NOT_GROUP_MEMBER` 로 응답합니다. 신청이 먼저 커밋되면 나가기가 기다렸다가 신청까지 지웁니다.
@@ -283,7 +294,7 @@ erDiagram
 - 중복 부과 방지 (이중 방어)
   - 애플리케이션: 이미 CHARGE가 있는 참석 행을 거릅니다.
   - DB: 부분 유니크 인덱스 `uk_fine_ledger_charge_attendance` = `(attendance_id) WHERE type = 'CHARGE'`. 검사와 저장 사이의 경합으로 겹치면 나중 저장이 거절되고 그 회차 트랜잭션이 롤백됩니다.
-  - 이 인덱스는 `src/main/resources/db/after-hibernate-ddl.sql` 에서 만듭니다. JPA `@Index(unique = true)` 는 UNIQUE 제약으로 만들어져 `WHERE` 를 붙일 수 없기 때문입니다. `spring.jpa.defer-datasource-initialization: true` 로 Hibernate DDL 뒤에 실행되고(`spring.sql.init.mode: always`), 스크립트가 실패하면 애플리케이션이 뜨지 않습니다. Flyway 전환 때 마이그레이션으로 옮깁니다.
+  - 이 인덱스는 Flyway 마이그레이션(`db/migration/V1__init_schema.sql`)에서 만듭니다. JPA `@Index(unique = true)` 는 UNIQUE 제약으로 만들어져 `WHERE` 를 붙일 수 없기 때문입니다. (엔티티에 없으므로 `ddl-auto: validate` 는 이 인덱스를 확인하지 않습니다. 제약 테스트가 확인합니다)
 - 면제(WAIVE)와 납부(PAYMENT)
   - **방장만** 기록합니다. 멤버는 요약·내역 조회만 합니다. 그룹을 나간 사용자도 잔액이 남아 있으면 기록할 수 있습니다.
   - 면제: 이미 부과된 CHARGE를 방장이 사후에 취소하는 기록입니다(GPS 오류, 당일 사고 등). 미리 알리는 경우는 빠지기(`excuse_requests`)라 부과 자체가 없습니다.

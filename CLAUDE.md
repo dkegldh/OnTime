@@ -170,7 +170,7 @@ LATE         → ABSENT        스케줄러: 약속시간 + absent_after_minutes
 
 - 비밀값(OAuth client secret, JWT secret, DB 비밀번호)을 코드나 커밋되는 설정 파일에 적지 않습니다. 환경 변수(`${...}`)로 받습니다.
 - `.env` 를 커밋하지 않습니다.
-- 운영 설정에서 `ddl-auto: update` / `create` 를 쓰지 않습니다. 스키마가 안정되면 Flyway로 전환합니다.
+- `ddl-auto: update` / `create` 를 쓰지 않습니다. 스키마 변경은 새 Flyway 마이그레이션 파일(`db/migration/V{n}__설명.sql`)로 하고, 이미 적용된 마이그레이션 파일은 고치지 않습니다. (`ddl-auto` 는 모든 환경에서 `validate`)
 - 요청받지 않은 의존성을 `build.gradle` 에 추가하지 않습니다. 필요하면 먼저 이유와 함께 제안합니다.
 - 설계(README의 ERD, API 명세, 상태 흐름)와 다르게 구현해야 할 것 같으면, 구현 전에 먼저 알려주고 README도 함께 고칩니다.
 - 이슈 범위를 벗어난 수정이 필요하면, 같이 고치지 말고 먼저 알려줍니다.
