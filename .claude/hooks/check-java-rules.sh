@@ -14,9 +14,9 @@ errs=()
 find_code() {
   grep -nE "$@" -- "$file" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*(//|\*|/\*)' | head -5
 }
-# 설정 파일(YAML/properties)용: # 주석 줄도 뺀다.
+# 설정 파일(YAML/properties)용: # 주석 줄도 뺀다. (주석을 먼저 빼고 자른다. 자른 뒤에 빼면 앞쪽 주석에 실제 위반이 가려진다)
 find_config() {
-  find_code "$@" | grep -vE '^[0-9]+:[[:space:]]*#'
+  grep -nE "$@" -- "$file" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*(//|\*|/\*|#)' | head -5
 }
 add() { # $1 = 메시지, $2 = 매칭 결과
   [[ -n "$2" ]] && errs+=("- $1"$'\n'"$(sed 's/^/    L/' <<<"$2")")
