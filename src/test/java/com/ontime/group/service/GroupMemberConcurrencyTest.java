@@ -43,6 +43,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
@@ -203,7 +204,9 @@ class GroupMemberConcurrencyTest {
             () ->
                 inviteCodeRepository.save(
                     InviteCode.issue(otherGroup, "SAME2345", MutableClockConfig.NOW)))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        // GroupMemberService 가 이 이름으로 코드 충돌을 409 로 바꾼다. 마이그레이션에서 이름이 바뀌면 500 이 된다
+        .satisfies(e -> assertThat(constraintNameOf(e)).isEqualTo(InviteCode.UNIQUE_CODE));
     assertThat(inviteCodeRepository.count()).isEqualTo(1);
   }
 
@@ -218,8 +221,36 @@ class GroupMemberConcurrencyTest {
             () ->
                 inviteCodeRepository.save(
                     InviteCode.issue(group, "SCND2345", MutableClockConfig.NOW)))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        // GroupMemberService 가 이 이름으로 첫 발급 경합을 409 로 바꾼다. 마이그레이션에서 이름이 바뀌면 500 이 된다
+        // (#67 에서 Hibernate 스크립트가 이 이름을 빠뜨린 적이 있다)
+        .satisfies(e -> assertThat(constraintNameOf(e)).isEqualTo(InviteCode.UNIQUE_GROUP));
     assertThat(inviteCodeRepository.count()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("같은 사용자를 같은 그룹 멤버로 두 번 저장하면 이름 있는 DB 제약이 막는다 (서비스가 이 이름으로 ALREADY_MEMBER 로 바꿈)")
+  void save_duplicateGroupMember_rejectedByNamedConstraint() {
+    // given: 서비스의 사전 검사를 지난 두 참여 요청이 같은 (그룹, 사용자) 를 저장하는 상황
+    User guest = userRepository.save(User.create("손님"));
+    groupMemberRepository.save(GroupMember.member(group, guest));
+
+    // when & then
+    assertThatThrownBy(() -> groupMemberRepository.save(GroupMember.member(group, guest)))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .satisfies(
+            e -> assertThat(constraintNameOf(e)).isEqualTo(GroupMember.UNIQUE_GROUP_USER));
+    assertThat(groupMemberRepository.count()).isEqualTo(2);
+  }
+
+  /** 예외 원인 사슬에서 DB 가 알려 준 위반 제약 이름. */
+  private static String constraintNameOf(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof ConstraintViolationException cve) {
+        return cve.getConstraintName();
+      }
+    }
+    return null;
   }
 
   @Test
