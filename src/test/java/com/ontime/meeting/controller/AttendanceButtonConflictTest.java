@@ -41,6 +41,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -150,9 +151,9 @@ class AttendanceButtonConflictTest {
   // ---- 경합 재현 ----
 
   /**
-   * {@code press} 요청을 보내고, 그 요청의 참석 행 조회(처음 시도, 재시도 순)가 끝날 때마다 멈춘다. i번째로 멈춘 사이
+   * {@code press} 요청을 별도 스레드에서 보내고, 그 스레드의 참석 행 조회(처음 시도, 재시도 순)가 끝날 때마다 멈춘다. i번째로 멈춘 사이
    * {@code commitsWhilePaused[i]} 를 실행(커밋)한 뒤 요청을 이어서 진행시킨다. 멈추는 조회 수는 {@code commitsWhilePaused}
-   * 의 개수이고, 그 뒤 조회는 그대로 실제 repository 로 간다.
+   * 의 개수이고, 그 뒤 조회와 다른 스레드(스케줄러, 이긴 쪽 요청)의 조회는 그대로 실제 repository 로 간다.
    *
    * <p>요청이 멈춤 지점에 가기 전에 끝나도(재시도 없음, 인증 실패 등) 대기가 풀려 실제 결과가 드러나고, 중간에 실패해도 요청
    * 스레드를 풀어 둔다. 멈춤 지점에 실제로 간 횟수는 {@link #pausedLoads} 로 확인한다.
@@ -168,12 +169,14 @@ class AttendanceButtonConflictTest {
       loaded.add(new CountDownLatch(1));
       resume.add(new CountDownLatch(1));
     }
-    pauseLoads(loaded, resume);
+    AtomicReference<Thread> pressThread = new AtomicReference<>();
+    pauseLoads(pressThread, loaded, resume);
     ExecutorService executor = Executors.newSingleThreadExecutor();
     try {
       Future<ResultActions> request =
           executor.submit(
               () -> {
+                pressThread.set(Thread.currentThread());
                 try {
                   return press.call();
                 } finally {
@@ -193,14 +196,18 @@ class AttendanceButtonConflictTest {
   }
 
   /**
-   * 다음 {@code loaded.size()} 번의 참석 행 조회만, 실제 조회를 마친 뒤 i번째 {@code loaded} 를 열고 i번째 {@code resume}
-   * 이 열릴 때까지 멈추게 한다.
+   * {@code pressThread} 의 처음 {@code loaded.size()} 번의 참석 행 조회만, 실제 조회를 마친 뒤 i번째 {@code loaded} 를 열고
+   * i번째 {@code resume} 이 열릴 때까지 멈추게 한다. 호출 순서가 아니라 스레드로 거르므로, 다른 스레드가 같은 조회를 해도 멈춤
+   * 순서가 밀리지 않는다.
    *
    * <p>repository 는 인터페이스 프록시라 {@code callRealMethod} 를 쓸 수 없다. Spring Framework 7.1 의 {@code
    * MockitoSpyBeanOverrideHandler} 가 JDK 프록시 spy 의 기본 응답으로 {@code AdditionalAnswers.delegatesTo(실제 빈)} 을
    * 걸어 두므로, 그 기본 응답으로 실제 조회를 한다.
    */
-  private void pauseLoads(List<CountDownLatch> loaded, List<CountDownLatch> resume) {
+  private void pauseLoads(
+      AtomicReference<Thread> pressThread,
+      List<CountDownLatch> loaded,
+      List<CountDownLatch> resume) {
     // stub 을 걸기 전에, 기본 응답으로 한 조회가 실제 행을 돌려주는지 본다. (위임이 아니면 비어 있다)
     assertThat(attendanceRepository.findWithUserByMeetingIdAndUserId(meeting.getId(), owner.getId()))
         .as("@MockitoSpyBean 의 프록시 spy 기본 응답이 실제 빈으로 위임해야 한다")
@@ -211,6 +218,9 @@ class AttendanceButtonConflictTest {
     doAnswer(
             invocation -> {
               Object result = delegateToRealBean.answer(invocation);
+              if (Thread.currentThread() != pressThread.get()) {
+                return result;
+              }
               int call = calls.getAndIncrement();
               if (call < loaded.size()) {
                 pausedLoads.incrementAndGet();
@@ -223,9 +233,15 @@ class AttendanceButtonConflictTest {
         .findWithUserByMeetingIdAndUserId(anyLong(), anyLong());
   }
 
-  /** 스케줄러 한 번 실행 (회차 단위 트랜잭션으로 커밋). */
+  /**
+   * 서버 시계를 {@code now} 로 옮기고 그 시각 기준으로 스케줄러를 한 번 실행한다(회차 단위 트랜잭션으로 커밋). 스케줄러가 커밋한
+   * 뒤에 이어지는 재시도는 그만큼 늦은 서버 시각으로 판정된다는 실제 순서를 재현한다.
+   */
   private Runnable schedulerAt(Instant now) {
-    return () -> attendanceDeadlineService.process(meeting.getId(), now);
+    return () -> {
+      clock.setInstant(now);
+      attendanceDeadlineService.process(meeting.getId(), now);
+    };
   }
 
   /** 다른 요청이 같은 참석 행을 바꿔 커밋한 것처럼 버전만 올린다. */
@@ -263,7 +279,7 @@ class AttendanceButtonConflictTest {
     // when: 첫 시도가 READY(v0)를 읽은 사이 스케줄러가 LATE(v1)로 커밋 → 첫 시도 충돌 → 다시 판정
     ResultActions result = pressWhileOthersCommit(this::arrive, schedulerAt(AFTER_GRACE));
 
-    // then: 재시도가 없으면 409 CONCURRENT_UPDATE 다
+    // then: 다시 판정한 결과 LATE_ARRIVED (재시도를 없애면 409 CONCURRENT_UPDATE 가 되어 실패)
     result
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("LATE_ARRIVED"))
@@ -282,16 +298,39 @@ class AttendanceButtonConflictTest {
   }
 
   @Test
+  @DisplayName("유예 끝 1초 전 도착이 READY를 읽은 뒤 스케줄러가 유예 끝에 LATE로 커밋하면, 다시 판정한 서버 시각(유예 끝)으로 LATE_ARRIVED를 기록한다")
+  void arrive_oneSecondBeforeGraceEnd_schedulerCommitsLate_retryRecordsServerTimeAtRetry()
+      throws Exception {
+    // given: 유예 끝 1초 전(10:04:59)에 약속 장소에서 도착을 누른다
+    clock.setInstant(GRACE_END.minusSeconds(1));
+
+    // when: 첫 시도가 READY(v0)를 읽은 사이 서버 시각이 유예 끝(10:05:00)이 되고 스케줄러가 LATE(v1)를 커밋
+    ResultActions result = pressWhileOthersCommit(this::arrive, schedulerAt(GRACE_END));
+
+    // then: 재판정 시각 10:05:00 으로 LATE_ARRIVED. 첫 시도 시각(10:04:59)을 다시 쓰면 "유예 전 도착"으로 기록된 지각이
+    // 되어 기록과 판정이 어긋난다
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("LATE_ARRIVED"))
+        .andExpect(jsonPath("$.arrivedAt").value("2026-12-31T10:05:00Z"));
+    Map<String, Object> row = attendanceRow();
+    assertThat(row.get("status")).isEqualTo("LATE_ARRIVED");
+    assertThat(instantOf(row.get("arrived_at"))).isEqualTo(GRACE_END);
+    assertThat(row.get("version")).isEqualTo(2L);
+  }
+
+  @Test
   @DisplayName("결석 1초 전 도착이 READY를 읽은 뒤 스케줄러가 먼저 ABSENT로 커밋하면, 다시 판정해 \"다시 시도\" 안내 없이 바로 INVALID_STATE로 거절한다")
   void arrive_schedulerCommitsAbsentAfterLoaded_retriesAndRejectedInvalidState()
       throws Exception {
     // given: 결석 1초 전(10:59:59)에 약속 장소에서 도착을 누른다
     clock.setInstant(ABSENT_FROM.minusSeconds(1));
 
-    // when: 첫 시도가 READY(v0)를 읽은 사이 스케줄러가 결석 시각 기준으로 ABSENT(v1) + 결석비를 커밋
+    // when: 첫 시도가 READY(v0)를 읽은 사이 서버 시각이 결석 시각(11:00)이 되고 스케줄러가 ABSENT(v1) + 결석비를 커밋
     ResultActions result = pressWhileOthersCommit(this::arrive, schedulerAt(ABSENT_FROM));
 
-    // then: 재시도가 없으면 409 CONCURRENT_UPDATE "다시 시도해 주세요" 다 (다시 눌러도 거절되는 잘못된 안내)
+    // then: 재판정은 바뀐 상태(ABSENT)로 거절된다. 결석 시각 뒤에 누른 것과 같은 INVALID_STATE
+    // (재시도를 없애면 다시 눌러도 거절되는데 "다시 시도해 주세요"라고 안내하는 409 CONCURRENT_UPDATE 가 되어 실패)
     result
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("INVALID_STATE"))
@@ -312,10 +351,11 @@ class AttendanceButtonConflictTest {
     // given: 유예 끝 1초 전(10:04:59)에 출발을 누른다
     clock.setInstant(GRACE_END.minusSeconds(1));
 
-    // when: 첫 시도가 READY(v0)를 읽은 사이 스케줄러가 유예 끝 기준으로 LATE(v1)를 커밋
+    // when: 첫 시도가 READY(v0)를 읽은 사이 서버 시각이 유예 끝(10:05)이 되고 스케줄러가 LATE(v1)를 커밋
     ResultActions result = pressWhileOthersCommit(this::depart, schedulerAt(GRACE_END));
 
-    // then: 재시도가 없으면 409 CONCURRENT_UPDATE "다시 시도해 주세요" 다
+    // then: 재판정은 바뀐 상태(LATE)로 거절된다. 유예 끝 뒤에 누른 것과 같은 INVALID_STATE
+    // (재시도를 없애면 409 CONCURRENT_UPDATE "다시 시도해 주세요" 가 되어 실패)
     result
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("INVALID_STATE"))
@@ -347,11 +387,13 @@ class AttendanceButtonConflictTest {
               }
             });
 
-    // then: 재시도가 없으면 진 쪽은 409 CONCURRENT_UPDATE 다
+    // then: 진 쪽은 다시 판정해 이미 출발한 상태(MOVING)로 거절된다
+    // (재시도를 없애면 진 쪽이 409 CONCURRENT_UPDATE 가 되어 실패)
     winner.get(0).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("MOVING"));
     loser
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        .andExpect(jsonPath("$.code").value("INVALID_STATE"))
+        .andExpect(jsonPath("$.message").value("지금은 할 수 없는 동작이에요."));
     Map<String, Object> row = attendanceRow();
     assertThat(row.get("status")).isEqualTo("MOVING");
     assertThat(instantOf(row.get("departed_at"))).isEqualTo(now);
@@ -369,8 +411,8 @@ class AttendanceButtonConflictTest {
     ResultActions result =
         pressWhileOthersCommit(this::arrive, schedulerAt(AFTER_GRACE), otherWriterBumpsVersion());
 
-    // then: 재시도까지 실제로 갔고(멈춤 2번), 두 번째 충돌은 그대로 409 가 된다.
-    // (재시도를 더 하면 세 번째 시도는 멈추지 않아 200 LATE_ARRIVED 가 된다)
+    // then: 재시도까지 실제로 갔고(멈춤 2번), 두 번째 충돌은 그대로 409 CONCURRENT_UPDATE 가 된다
+    // (재시도를 더 하면 세 번째 시도는 멈추지 않아 200 LATE_ARRIVED 가 되어 실패)
     assertThat(pausedLoads.get()).isEqualTo(2);
     result
         .andExpect(status().isConflict())
