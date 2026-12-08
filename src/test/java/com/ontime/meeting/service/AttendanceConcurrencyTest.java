@@ -159,7 +159,8 @@ class AttendanceConcurrencyTest {
         runConcurrently(() -> meetingService.depart(owner.getId(), meeting.getId()));
 
     // then: 먼저 커밋된 뒤 읽은 요청은 MOVING을 보고 INVALID_STATE, 같이 READY를 읽은 요청은 @Version 충돌
-    // (ObjectOptimisticLockingFailureException 은 응답에서 409 CONCURRENT_UPDATE 가 된다)
+    // (서비스를 직접 부르면 충돌 예외가 그대로 나온다. 요청 경로에서는 AttendanceButtonService 가 한 번 다시 판정하므로
+    // 진 쪽은 대개 INVALID_STATE 가 된다. AttendanceButtonConflictTest 참고)
     Map<Object, Integer> counts = countByKind(results);
     assertThat(counts.keySet())
         .isSubsetOf("OK", ErrorCode.INVALID_STATE, ObjectOptimisticLockingFailureException.class);
