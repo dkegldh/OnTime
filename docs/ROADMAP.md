@@ -67,7 +67,7 @@
 - [ ] 다중 인스턴스 스케줄러: ShedLock
 - [ ] 조회 성능: N+1 해결, 인덱스, k6 부하 테스트 전후 비교
 - [ ] 실시간 상태: 폴링 → SSE 전환
-- [ ] 스키마 관리: `ddl-auto` → Flyway 전환 (`db/after-hibernate-ddl.sql` 의 부분 유니크 인덱스도 마이그레이션으로 옮기고, 테스트가 확인하는 제약 이름 `fine_ledger_type_check` 등은 유지)
+- [x] 스키마 관리: `ddl-auto` → Flyway 전환 (#67: `V1__init_schema.sql` 에 Hibernate 스키마와 부분 유니크 인덱스를 옮기고 `ddl-auto: validate`. 전후 `pg_dump --schema-only` 가 Flyway 기록 테이블 말고 같음을 확인. Hibernate create 스크립트는 `invite_codes.group_id` 유니크 제약 이름을 빠뜨려 직접 붙임)
 
 ### Phase 7. 배포
 - [ ] Docker 이미지 빌드, GitHub Actions CI (테스트 자동 실행)
