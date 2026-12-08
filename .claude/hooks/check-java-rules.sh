@@ -14,6 +14,10 @@ errs=()
 find_code() {
   grep -nE "$@" -- "$file" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*(//|\*|/\*)' | head -5
 }
+# 설정 파일(YAML/properties)용: # 주석 줄도 뺀다.
+find_config() {
+  find_code "$@" | grep -vE '^[0-9]+:[[:space:]]*#'
+}
 add() { # $1 = 메시지, $2 = 매칭 결과
   [[ -n "$2" ]] && errs+=("- $1"$'\n'"$(sed 's/^/    L/' <<<"$2")")
 }
@@ -57,15 +61,20 @@ case "$file" in
     # 스키마는 Flyway 가 만든다(#67). local/test 프로필도 예외가 아니다: local 이 공통 설정의 validate 를 update 로 덮으면
     # Hibernate 가 Flyway 몰래 스키마를 바꿔, 마이그레이션에 빠진 변경이 로컬에서만 돌아가는 것처럼 보인다.
     add "ddl-auto 는 모든 환경에서 validate 입니다. 스키마 변경은 새 Flyway 마이그레이션(db/migration/V{n}__설명.sql)으로 하세요." \
-      "$(find_code -i 'ddl-auto[[:space:]]*[:=][[:space:]]*(update|create|create-drop)')"
+      "$(find_config -i '(ddl-auto|hbm2ddl\.auto)[[:space:]]*[:=][[:space:]]*(update|create)')"
     ;;
 
   */src/main/resources/db/migration/*.sql)
     # develop 에 들어간 마이그레이션은 팀 DB와 다른 로컬 DB에 이미 적용됐다. 고치면 Flyway 체크섬이 달라져 애플리케이션이 뜨지 않는다.
     # (아직 develop 에 없는, 이 브랜치에서 새로 만든 파일은 고쳐도 된다)
-    root=$(git -C "$(dirname -- "$file")" rev-parse --show-toplevel 2>/dev/null) || root=""
+    # 한계: 로컬의 origin/develop 기준이라 fetch 하지 않았거나 remote 이름이 다르면 검사하지 않고 통과한다.
+    # Edit/Write 에만 걸리므로 Bash(sed -i, rm, git mv)로 고치는 것은 막지 못한다.
+    dir=$(dirname -- "$file")
+    # 저장소 기준 상대 경로는 git 에게 받는다. (/tmp 와 /private/tmp 같은 심볼릭 링크 경로도 맞게 계산된다)
+    prefix=$(git -C "$dir" rev-parse --show-prefix 2>/dev/null) || prefix=""
+    root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || root=""
     if [[ -n "$root" ]]; then
-      rel=${file#"$root"/}
+      rel="$prefix$(basename -- "$file")"
       if git -C "$root" cat-file -e "origin/develop:$rel" 2>/dev/null \
         && ! git -C "$root" diff --quiet origin/develop -- "$rel" 2>/dev/null; then
         errs+=("- develop 에 들어간(이미 적용된) 마이그레이션은 고치지 마세요. git checkout origin/develop -- $rel 로 되돌리고, 바꿀 내용은 새 파일(V{다음 번호}__설명.sql)로 추가하세요.")
