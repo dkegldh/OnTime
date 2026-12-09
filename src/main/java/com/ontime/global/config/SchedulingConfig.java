@@ -18,6 +18,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  */
 @Configuration
 @EnableScheduling
+// 개별 작업이 lockAtMostFor 를 적지 않았을 때의 상한. 지각/결석 스케줄러는 자기 값을 적는다.
 @EnableSchedulerLock(defaultLockAtMostFor = "55s")
 public class SchedulingConfig {
 

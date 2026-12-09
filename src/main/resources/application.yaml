@@ -20,8 +20,8 @@ ontime:
   scheduler:
     # 지각/결석 처리 스케줄러(매분). 통합 테스트에서는 test 리소스의 config/application.yaml 이 끈다.
     enabled: true
-    # 실행 주기(Spring cron, 초 포함 6자리). "-" 면 스케줄러 빈은 두되 자동 실행하지 않는다(잠금 테스트용).
-    cron: "0 * * * * *"
+    # 실행 주기 ontime.scheduler.cron 은 적지 않는다. 기본값(매분 0초)은 AttendanceDeadlineScheduler 한 곳에만 둔다.
+    # "-" 면 스케줄러 빈은 두되 자동 실행하지 않는다(잠금 테스트용). 운영에서 "-" 를 주면 지각/결석 처리가 멈춘다.
 
 jwt:
   # HS256 서명 키. UTF-8 32바이트(256비트) 이상이어야 하고, 없거나 짧으면 애플리케이션이 뜨지 않는다.
