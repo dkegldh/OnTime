@@ -10,167 +10,167 @@
 #   schema     스키마 이름 (시스템 스키마 제외)
 #   extension  확장 이름
 #   table      스키마.테이블 [partitioned] [unlogged] [row level security [forced]]
-#   column     테이블.컬럼 타입 [collate ...] [not null] [default ...] [identity ...]
-#   constraint 테이블.이름 종류(p 기본키, u 유니크, c CHECK, f 외래키, n NOT VALID/NO INHERIT 인 NOT NULL) 정의
-#   index      이름 정의
+#   column     스키마.테이블.컬럼 타입 [collate ...] [not null] [default ...] [identity ...]
+#   constraint 스키마.테이블.이름 종류(p 기본키, u 유니크, c CHECK, f 외래키, n NOT VALID/NO INHERIT 인 NOT NULL) 정의
+#   index      스키마.이름 정의
 #   sequence   스키마.이름 타입 start increment min max cache [cycle]
 #   view, trigger, function, type  지금 스키마에는 없음. 생기면 여기에 줄이 더해진다
 #
 # 정의 문자열은 PostgreSQL 이 출력한 그대로다(pg_get_constraintdef, indexdef). 스키마는 그대로인데 PostgreSQL 버전이
 # 바뀌어 이 표기만 달라졌다면, 그 사실을 PR 에 적고 따로 커밋해 실제 스키마 변경과 섞이지 않게 한다.
 
-column attendances.arrived_at timestamp(6) with time zone
-column attendances.created_at timestamp(6) with time zone not null
-column attendances.departed_at timestamp(6) with time zone
-column attendances.id bigint not null identity by default
-column attendances.meeting_id bigint not null
-column attendances.status character varying(20) not null
-column attendances.updated_at timestamp(6) with time zone not null
-column attendances.user_id bigint not null
-column attendances.version bigint not null
-column excuse_requests.attendance_id bigint not null
-column excuse_requests.created_at timestamp(6) with time zone not null
-column excuse_requests.decided_at timestamp(6) with time zone
-column excuse_requests.id bigint not null identity by default
-column excuse_requests.reason character varying(100)
-column excuse_requests.status character varying(20) not null
-column excuse_requests.updated_at timestamp(6) with time zone not null
-column excuse_requests.version bigint not null
-column fine_ledger.amount bigint not null
-column fine_ledger.attendance_id bigint
-column fine_ledger.created_at timestamp(6) with time zone not null
-column fine_ledger.group_id bigint not null
-column fine_ledger.id bigint not null identity by default
-column fine_ledger.meeting_id bigint
-column fine_ledger.reason character varying(20)
-column fine_ledger.ref_ledger_id bigint
-column fine_ledger.type character varying(20) not null
-column fine_ledger.user_id bigint not null
-column group_members.created_at timestamp(6) with time zone not null
-column group_members.group_id bigint not null
-column group_members.id bigint not null identity by default
-column group_members.role character varying(20) not null
-column group_members.updated_at timestamp(6) with time zone not null
-column group_members.user_id bigint not null
-column invite_codes.code character varying(8) not null
-column invite_codes.created_at timestamp(6) with time zone not null
-column invite_codes.expires_at timestamp(6) with time zone not null
-column invite_codes.group_id bigint not null
-column invite_codes.id bigint not null identity by default
-column invite_codes.updated_at timestamp(6) with time zone not null
-column invite_codes.version bigint not null
-column meeting_groups.absent_after_minutes integer not null
-column meeting_groups.arrival_radius_m integer not null
-column meeting_groups.created_at timestamp(6) with time zone not null
-column meeting_groups.days_of_week integer
-column meeting_groups.deleted_at timestamp(6) with time zone
-column meeting_groups.end_date date
-column meeting_groups.fine_amount bigint not null
-column meeting_groups.fine_type character varying(10) not null
-column meeting_groups.grace_minutes integer not null
-column meeting_groups.id bigint not null identity by default
-column meeting_groups.latitude double precision not null
-column meeting_groups.longitude double precision not null
-column meeting_groups.meeting_time time(0) without time zone not null
-column meeting_groups.name character varying(30) not null
-column meeting_groups.penalty_text character varying(100)
-column meeting_groups.place_name character varying(50) not null
-column meeting_groups.start_date date not null
-column meeting_groups.type character varying(20) not null
-column meeting_groups.updated_at timestamp(6) with time zone not null
-column meeting_groups.version bigint not null
-column meetings.absent_after_minutes integer not null
-column meetings.arrival_radius_m integer not null
-column meetings.created_at timestamp(6) with time zone not null
-column meetings.fine_amount bigint not null
-column meetings.fine_type character varying(10) not null
-column meetings.grace_minutes integer not null
-column meetings.group_id bigint not null
-column meetings.id bigint not null identity by default
-column meetings.latitude double precision not null
-column meetings.longitude double precision not null
-column meetings.meeting_at timestamp(6) with time zone not null
-column meetings.penalty_text character varying(100)
-column meetings.place_name character varying(50) not null
-column meetings.status character varying(20) not null
-column meetings.updated_at timestamp(6) with time zone not null
-column social_accounts.created_at timestamp(6) with time zone not null
-column social_accounts.id bigint not null identity by default
-column social_accounts.provider character varying(20) not null
-column social_accounts.provider_user_id character varying(255) not null
-column social_accounts.updated_at timestamp(6) with time zone not null
-column social_accounts.user_id bigint not null
-column users.created_at timestamp(6) with time zone not null
-column users.id bigint not null identity by default
-column users.nickname character varying(20) not null
-column users.profile_image_url character varying(255)
-column users.updated_at timestamp(6) with time zone not null
-constraint attendances.attendances_pkey p PRIMARY KEY (id)
-constraint attendances.attendances_status_check c CHECK (((status)::text = ANY ((ARRAY['READY'::character varying, 'MOVING'::character varying, 'ARRIVED'::character varying, 'LATE'::character varying, 'LATE_ARRIVED'::character varying, 'ABSENT'::character varying, 'EXCUSED'::character varying])::text[])))
-constraint attendances.fk3i5ab1v2ad6wbm2rwhxbtm55u f FOREIGN KEY (meeting_id) REFERENCES meetings(id)
-constraint attendances.fk8o39cn3ghqwhccyrrqdesttr8 f FOREIGN KEY (user_id) REFERENCES users(id)
-constraint attendances.uk_attendances_meeting_user u UNIQUE (meeting_id, user_id)
-constraint excuse_requests.chk_excuse_requests_decided c CHECK (((((status)::text = 'PENDING'::text) AND (decided_at IS NULL)) OR (((status)::text <> 'PENDING'::text) AND (decided_at IS NOT NULL))))
-constraint excuse_requests.excuse_requests_pkey p PRIMARY KEY (id)
-constraint excuse_requests.excuse_requests_status_check c CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'CANCELED'::character varying])::text[])))
-constraint excuse_requests.fk_excuse_requests_attendance f FOREIGN KEY (attendance_id) REFERENCES attendances(id) ON DELETE CASCADE
-constraint fine_ledger.chk_fine_ledger_amount c CHECK ((amount >= 0))
-constraint fine_ledger.chk_fine_ledger_charge c CHECK (((((type)::text = 'CHARGE'::text) AND (reason IS NOT NULL) AND (meeting_id IS NOT NULL) AND (attendance_id IS NOT NULL)) OR (((type)::text <> 'CHARGE'::text) AND (reason IS NULL))))
-constraint fine_ledger.chk_fine_ledger_payment_amount c CHECK ((((type)::text <> 'PAYMENT'::text) OR (amount > 0)))
-constraint fine_ledger.chk_fine_ledger_ref c CHECK (((((type)::text = 'WAIVE'::text) AND (ref_ledger_id IS NOT NULL)) OR (((type)::text <> 'WAIVE'::text) AND (ref_ledger_id IS NULL))))
-constraint fine_ledger.fine_ledger_pkey p PRIMARY KEY (id)
-constraint fine_ledger.fine_ledger_reason_check c CHECK (((reason)::text = ANY ((ARRAY['LATE'::character varying, 'ABSENT'::character varying])::text[])))
-constraint fine_ledger.fine_ledger_type_check c CHECK (((type)::text = ANY ((ARRAY['CHARGE'::character varying, 'WAIVE'::character varying, 'PAYMENT'::character varying])::text[])))
-constraint fine_ledger.fk3sv4oiqhr8xke4pitjkfmw67j f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
-constraint fine_ledger.fk50aigygkook07pi9a36ue5lkq f FOREIGN KEY (ref_ledger_id) REFERENCES fine_ledger(id)
-constraint fine_ledger.fk69128bdoytwdqat4i2bfwxwoc f FOREIGN KEY (attendance_id) REFERENCES attendances(id)
-constraint fine_ledger.fkpxbu9okb3gng1fobf38isge1f f FOREIGN KEY (meeting_id) REFERENCES meetings(id)
-constraint fine_ledger.fkrrl9pqgieh7toqqj2v1b37keh f FOREIGN KEY (user_id) REFERENCES users(id)
-constraint group_members.fknr9qg33qt2ovmv29g4vc3gtdx f FOREIGN KEY (user_id) REFERENCES users(id)
-constraint group_members.fkpojs6b6044pens4p3xd2ssf0s f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
-constraint group_members.group_members_pkey p PRIMARY KEY (id)
-constraint group_members.group_members_role_check c CHECK (((role)::text = ANY ((ARRAY['OWNER'::character varying, 'MEMBER'::character varying])::text[])))
-constraint group_members.uk_group_members_group_user u UNIQUE (group_id, user_id)
-constraint invite_codes.fk6a4syev5c9xkdnft7ms67db04 f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
-constraint invite_codes.invite_codes_pkey p PRIMARY KEY (id)
-constraint invite_codes.uk_invite_codes_code u UNIQUE (code)
-constraint invite_codes.uk_invite_codes_group u UNIQUE (group_id)
-constraint meeting_groups.chk_meeting_groups_schedule c CHECK (((((type)::text = 'ONE_TIME'::text) AND (end_date IS NULL) AND (days_of_week IS NULL)) OR (((type)::text = 'RECURRING'::text) AND (end_date IS NOT NULL) AND (end_date >= start_date) AND (days_of_week IS NOT NULL) AND ((days_of_week >= 1) AND (days_of_week <= 127)))))
-constraint meeting_groups.meeting_groups_fine_type_check c CHECK (((fine_type)::text = ANY ((ARRAY['MONEY'::character varying, 'TEXT'::character varying])::text[])))
-constraint meeting_groups.meeting_groups_pkey p PRIMARY KEY (id)
-constraint meeting_groups.meeting_groups_type_check c CHECK (((type)::text = ANY ((ARRAY['ONE_TIME'::character varying, 'RECURRING'::character varying])::text[])))
-constraint meetings.fkjdt8dpi6nbmn0wpl433c3cmja f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
-constraint meetings.meetings_fine_type_check c CHECK (((fine_type)::text = ANY ((ARRAY['MONEY'::character varying, 'TEXT'::character varying])::text[])))
-constraint meetings.meetings_pkey p PRIMARY KEY (id)
-constraint meetings.meetings_status_check c CHECK (((status)::text = ANY ((ARRAY['SCHEDULED'::character varying, 'ONGOING'::character varying, 'CLOSED'::character varying])::text[])))
-constraint social_accounts.fk6rmxxiton5yuvu7ph2hcq2xn7 f FOREIGN KEY (user_id) REFERENCES users(id)
-constraint social_accounts.social_accounts_pkey p PRIMARY KEY (id)
-constraint social_accounts.social_accounts_provider_check c CHECK (((provider)::text = ANY ((ARRAY['GOOGLE'::character varying, 'KAKAO'::character varying])::text[])))
-constraint social_accounts.uk_social_accounts_provider_user u UNIQUE (provider, provider_user_id)
-constraint users.users_pkey p PRIMARY KEY (id)
+column public.attendances.arrived_at timestamp(6) with time zone
+column public.attendances.created_at timestamp(6) with time zone not null
+column public.attendances.departed_at timestamp(6) with time zone
+column public.attendances.id bigint not null identity by default
+column public.attendances.meeting_id bigint not null
+column public.attendances.status character varying(20) not null
+column public.attendances.updated_at timestamp(6) with time zone not null
+column public.attendances.user_id bigint not null
+column public.attendances.version bigint not null
+column public.excuse_requests.attendance_id bigint not null
+column public.excuse_requests.created_at timestamp(6) with time zone not null
+column public.excuse_requests.decided_at timestamp(6) with time zone
+column public.excuse_requests.id bigint not null identity by default
+column public.excuse_requests.reason character varying(100)
+column public.excuse_requests.status character varying(20) not null
+column public.excuse_requests.updated_at timestamp(6) with time zone not null
+column public.excuse_requests.version bigint not null
+column public.fine_ledger.amount bigint not null
+column public.fine_ledger.attendance_id bigint
+column public.fine_ledger.created_at timestamp(6) with time zone not null
+column public.fine_ledger.group_id bigint not null
+column public.fine_ledger.id bigint not null identity by default
+column public.fine_ledger.meeting_id bigint
+column public.fine_ledger.reason character varying(20)
+column public.fine_ledger.ref_ledger_id bigint
+column public.fine_ledger.type character varying(20) not null
+column public.fine_ledger.user_id bigint not null
+column public.group_members.created_at timestamp(6) with time zone not null
+column public.group_members.group_id bigint not null
+column public.group_members.id bigint not null identity by default
+column public.group_members.role character varying(20) not null
+column public.group_members.updated_at timestamp(6) with time zone not null
+column public.group_members.user_id bigint not null
+column public.invite_codes.code character varying(8) not null
+column public.invite_codes.created_at timestamp(6) with time zone not null
+column public.invite_codes.expires_at timestamp(6) with time zone not null
+column public.invite_codes.group_id bigint not null
+column public.invite_codes.id bigint not null identity by default
+column public.invite_codes.updated_at timestamp(6) with time zone not null
+column public.invite_codes.version bigint not null
+column public.meeting_groups.absent_after_minutes integer not null
+column public.meeting_groups.arrival_radius_m integer not null
+column public.meeting_groups.created_at timestamp(6) with time zone not null
+column public.meeting_groups.days_of_week integer
+column public.meeting_groups.deleted_at timestamp(6) with time zone
+column public.meeting_groups.end_date date
+column public.meeting_groups.fine_amount bigint not null
+column public.meeting_groups.fine_type character varying(10) not null
+column public.meeting_groups.grace_minutes integer not null
+column public.meeting_groups.id bigint not null identity by default
+column public.meeting_groups.latitude double precision not null
+column public.meeting_groups.longitude double precision not null
+column public.meeting_groups.meeting_time time(0) without time zone not null
+column public.meeting_groups.name character varying(30) not null
+column public.meeting_groups.penalty_text character varying(100)
+column public.meeting_groups.place_name character varying(50) not null
+column public.meeting_groups.start_date date not null
+column public.meeting_groups.type character varying(20) not null
+column public.meeting_groups.updated_at timestamp(6) with time zone not null
+column public.meeting_groups.version bigint not null
+column public.meetings.absent_after_minutes integer not null
+column public.meetings.arrival_radius_m integer not null
+column public.meetings.created_at timestamp(6) with time zone not null
+column public.meetings.fine_amount bigint not null
+column public.meetings.fine_type character varying(10) not null
+column public.meetings.grace_minutes integer not null
+column public.meetings.group_id bigint not null
+column public.meetings.id bigint not null identity by default
+column public.meetings.latitude double precision not null
+column public.meetings.longitude double precision not null
+column public.meetings.meeting_at timestamp(6) with time zone not null
+column public.meetings.penalty_text character varying(100)
+column public.meetings.place_name character varying(50) not null
+column public.meetings.status character varying(20) not null
+column public.meetings.updated_at timestamp(6) with time zone not null
+column public.social_accounts.created_at timestamp(6) with time zone not null
+column public.social_accounts.id bigint not null identity by default
+column public.social_accounts.provider character varying(20) not null
+column public.social_accounts.provider_user_id character varying(255) not null
+column public.social_accounts.updated_at timestamp(6) with time zone not null
+column public.social_accounts.user_id bigint not null
+column public.users.created_at timestamp(6) with time zone not null
+column public.users.id bigint not null identity by default
+column public.users.nickname character varying(20) not null
+column public.users.profile_image_url character varying(255)
+column public.users.updated_at timestamp(6) with time zone not null
+constraint public.attendances.attendances_pkey p PRIMARY KEY (id)
+constraint public.attendances.attendances_status_check c CHECK (((status)::text = ANY ((ARRAY['READY'::character varying, 'MOVING'::character varying, 'ARRIVED'::character varying, 'LATE'::character varying, 'LATE_ARRIVED'::character varying, 'ABSENT'::character varying, 'EXCUSED'::character varying])::text[])))
+constraint public.attendances.fk3i5ab1v2ad6wbm2rwhxbtm55u f FOREIGN KEY (meeting_id) REFERENCES meetings(id)
+constraint public.attendances.fk8o39cn3ghqwhccyrrqdesttr8 f FOREIGN KEY (user_id) REFERENCES users(id)
+constraint public.attendances.uk_attendances_meeting_user u UNIQUE (meeting_id, user_id)
+constraint public.excuse_requests.chk_excuse_requests_decided c CHECK (((((status)::text = 'PENDING'::text) AND (decided_at IS NULL)) OR (((status)::text <> 'PENDING'::text) AND (decided_at IS NOT NULL))))
+constraint public.excuse_requests.excuse_requests_pkey p PRIMARY KEY (id)
+constraint public.excuse_requests.excuse_requests_status_check c CHECK (((status)::text = ANY ((ARRAY['PENDING'::character varying, 'APPROVED'::character varying, 'REJECTED'::character varying, 'CANCELED'::character varying])::text[])))
+constraint public.excuse_requests.fk_excuse_requests_attendance f FOREIGN KEY (attendance_id) REFERENCES attendances(id) ON DELETE CASCADE
+constraint public.fine_ledger.chk_fine_ledger_amount c CHECK ((amount >= 0))
+constraint public.fine_ledger.chk_fine_ledger_charge c CHECK (((((type)::text = 'CHARGE'::text) AND (reason IS NOT NULL) AND (meeting_id IS NOT NULL) AND (attendance_id IS NOT NULL)) OR (((type)::text <> 'CHARGE'::text) AND (reason IS NULL))))
+constraint public.fine_ledger.chk_fine_ledger_payment_amount c CHECK ((((type)::text <> 'PAYMENT'::text) OR (amount > 0)))
+constraint public.fine_ledger.chk_fine_ledger_ref c CHECK (((((type)::text = 'WAIVE'::text) AND (ref_ledger_id IS NOT NULL)) OR (((type)::text <> 'WAIVE'::text) AND (ref_ledger_id IS NULL))))
+constraint public.fine_ledger.fine_ledger_pkey p PRIMARY KEY (id)
+constraint public.fine_ledger.fine_ledger_reason_check c CHECK (((reason)::text = ANY ((ARRAY['LATE'::character varying, 'ABSENT'::character varying])::text[])))
+constraint public.fine_ledger.fine_ledger_type_check c CHECK (((type)::text = ANY ((ARRAY['CHARGE'::character varying, 'WAIVE'::character varying, 'PAYMENT'::character varying])::text[])))
+constraint public.fine_ledger.fk3sv4oiqhr8xke4pitjkfmw67j f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
+constraint public.fine_ledger.fk50aigygkook07pi9a36ue5lkq f FOREIGN KEY (ref_ledger_id) REFERENCES fine_ledger(id)
+constraint public.fine_ledger.fk69128bdoytwdqat4i2bfwxwoc f FOREIGN KEY (attendance_id) REFERENCES attendances(id)
+constraint public.fine_ledger.fkpxbu9okb3gng1fobf38isge1f f FOREIGN KEY (meeting_id) REFERENCES meetings(id)
+constraint public.fine_ledger.fkrrl9pqgieh7toqqj2v1b37keh f FOREIGN KEY (user_id) REFERENCES users(id)
+constraint public.group_members.fknr9qg33qt2ovmv29g4vc3gtdx f FOREIGN KEY (user_id) REFERENCES users(id)
+constraint public.group_members.fkpojs6b6044pens4p3xd2ssf0s f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
+constraint public.group_members.group_members_pkey p PRIMARY KEY (id)
+constraint public.group_members.group_members_role_check c CHECK (((role)::text = ANY ((ARRAY['OWNER'::character varying, 'MEMBER'::character varying])::text[])))
+constraint public.group_members.uk_group_members_group_user u UNIQUE (group_id, user_id)
+constraint public.invite_codes.fk6a4syev5c9xkdnft7ms67db04 f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
+constraint public.invite_codes.invite_codes_pkey p PRIMARY KEY (id)
+constraint public.invite_codes.uk_invite_codes_code u UNIQUE (code)
+constraint public.invite_codes.uk_invite_codes_group u UNIQUE (group_id)
+constraint public.meeting_groups.chk_meeting_groups_schedule c CHECK (((((type)::text = 'ONE_TIME'::text) AND (end_date IS NULL) AND (days_of_week IS NULL)) OR (((type)::text = 'RECURRING'::text) AND (end_date IS NOT NULL) AND (end_date >= start_date) AND (days_of_week IS NOT NULL) AND ((days_of_week >= 1) AND (days_of_week <= 127)))))
+constraint public.meeting_groups.meeting_groups_fine_type_check c CHECK (((fine_type)::text = ANY ((ARRAY['MONEY'::character varying, 'TEXT'::character varying])::text[])))
+constraint public.meeting_groups.meeting_groups_pkey p PRIMARY KEY (id)
+constraint public.meeting_groups.meeting_groups_type_check c CHECK (((type)::text = ANY ((ARRAY['ONE_TIME'::character varying, 'RECURRING'::character varying])::text[])))
+constraint public.meetings.fkjdt8dpi6nbmn0wpl433c3cmja f FOREIGN KEY (group_id) REFERENCES meeting_groups(id)
+constraint public.meetings.meetings_fine_type_check c CHECK (((fine_type)::text = ANY ((ARRAY['MONEY'::character varying, 'TEXT'::character varying])::text[])))
+constraint public.meetings.meetings_pkey p PRIMARY KEY (id)
+constraint public.meetings.meetings_status_check c CHECK (((status)::text = ANY ((ARRAY['SCHEDULED'::character varying, 'ONGOING'::character varying, 'CLOSED'::character varying])::text[])))
+constraint public.social_accounts.fk6rmxxiton5yuvu7ph2hcq2xn7 f FOREIGN KEY (user_id) REFERENCES users(id)
+constraint public.social_accounts.social_accounts_pkey p PRIMARY KEY (id)
+constraint public.social_accounts.social_accounts_provider_check c CHECK (((provider)::text = ANY ((ARRAY['GOOGLE'::character varying, 'KAKAO'::character varying])::text[])))
+constraint public.social_accounts.uk_social_accounts_provider_user u UNIQUE (provider, provider_user_id)
+constraint public.users.users_pkey p PRIMARY KEY (id)
 extension plpgsql
-index attendances_pkey CREATE UNIQUE INDEX attendances_pkey ON public.attendances USING btree (id)
-index excuse_requests_pkey CREATE UNIQUE INDEX excuse_requests_pkey ON public.excuse_requests USING btree (id)
-index fine_ledger_pkey CREATE UNIQUE INDEX fine_ledger_pkey ON public.fine_ledger USING btree (id)
-index group_members_pkey CREATE UNIQUE INDEX group_members_pkey ON public.group_members USING btree (id)
-index idx_excuse_requests_attendance CREATE INDEX idx_excuse_requests_attendance ON public.excuse_requests USING btree (attendance_id)
-index idx_group_members_user_group CREATE INDEX idx_group_members_user_group ON public.group_members USING btree (user_id, group_id)
-index idx_meetings_group_id CREATE INDEX idx_meetings_group_id ON public.meetings USING btree (group_id, id)
-index idx_meetings_status_meeting_at CREATE INDEX idx_meetings_status_meeting_at ON public.meetings USING btree (status, meeting_at)
-index idx_social_accounts_user CREATE INDEX idx_social_accounts_user ON public.social_accounts USING btree (user_id)
-index invite_codes_pkey CREATE UNIQUE INDEX invite_codes_pkey ON public.invite_codes USING btree (id)
-index meeting_groups_pkey CREATE UNIQUE INDEX meeting_groups_pkey ON public.meeting_groups USING btree (id)
-index meetings_pkey CREATE UNIQUE INDEX meetings_pkey ON public.meetings USING btree (id)
-index social_accounts_pkey CREATE UNIQUE INDEX social_accounts_pkey ON public.social_accounts USING btree (id)
-index uk_attendances_meeting_user CREATE UNIQUE INDEX uk_attendances_meeting_user ON public.attendances USING btree (meeting_id, user_id)
-index uk_excuse_requests_pending_attendance CREATE UNIQUE INDEX uk_excuse_requests_pending_attendance ON public.excuse_requests USING btree (attendance_id) WHERE ((status)::text = 'PENDING'::text)
-index uk_fine_ledger_charge_attendance CREATE UNIQUE INDEX uk_fine_ledger_charge_attendance ON public.fine_ledger USING btree (attendance_id) WHERE ((type)::text = 'CHARGE'::text)
-index uk_fine_ledger_waive_ref CREATE UNIQUE INDEX uk_fine_ledger_waive_ref ON public.fine_ledger USING btree (ref_ledger_id) WHERE ((type)::text = 'WAIVE'::text)
-index uk_group_members_group_user CREATE UNIQUE INDEX uk_group_members_group_user ON public.group_members USING btree (group_id, user_id)
-index uk_invite_codes_code CREATE UNIQUE INDEX uk_invite_codes_code ON public.invite_codes USING btree (code)
-index uk_invite_codes_group CREATE UNIQUE INDEX uk_invite_codes_group ON public.invite_codes USING btree (group_id)
-index uk_social_accounts_provider_user CREATE UNIQUE INDEX uk_social_accounts_provider_user ON public.social_accounts USING btree (provider, provider_user_id)
-index users_pkey CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
+index public.attendances_pkey CREATE UNIQUE INDEX attendances_pkey ON public.attendances USING btree (id)
+index public.excuse_requests_pkey CREATE UNIQUE INDEX excuse_requests_pkey ON public.excuse_requests USING btree (id)
+index public.fine_ledger_pkey CREATE UNIQUE INDEX fine_ledger_pkey ON public.fine_ledger USING btree (id)
+index public.group_members_pkey CREATE UNIQUE INDEX group_members_pkey ON public.group_members USING btree (id)
+index public.idx_excuse_requests_attendance CREATE INDEX idx_excuse_requests_attendance ON public.excuse_requests USING btree (attendance_id)
+index public.idx_group_members_user_group CREATE INDEX idx_group_members_user_group ON public.group_members USING btree (user_id, group_id)
+index public.idx_meetings_group_id CREATE INDEX idx_meetings_group_id ON public.meetings USING btree (group_id, id)
+index public.idx_meetings_status_meeting_at CREATE INDEX idx_meetings_status_meeting_at ON public.meetings USING btree (status, meeting_at)
+index public.idx_social_accounts_user CREATE INDEX idx_social_accounts_user ON public.social_accounts USING btree (user_id)
+index public.invite_codes_pkey CREATE UNIQUE INDEX invite_codes_pkey ON public.invite_codes USING btree (id)
+index public.meeting_groups_pkey CREATE UNIQUE INDEX meeting_groups_pkey ON public.meeting_groups USING btree (id)
+index public.meetings_pkey CREATE UNIQUE INDEX meetings_pkey ON public.meetings USING btree (id)
+index public.social_accounts_pkey CREATE UNIQUE INDEX social_accounts_pkey ON public.social_accounts USING btree (id)
+index public.uk_attendances_meeting_user CREATE UNIQUE INDEX uk_attendances_meeting_user ON public.attendances USING btree (meeting_id, user_id)
+index public.uk_excuse_requests_pending_attendance CREATE UNIQUE INDEX uk_excuse_requests_pending_attendance ON public.excuse_requests USING btree (attendance_id) WHERE ((status)::text = 'PENDING'::text)
+index public.uk_fine_ledger_charge_attendance CREATE UNIQUE INDEX uk_fine_ledger_charge_attendance ON public.fine_ledger USING btree (attendance_id) WHERE ((type)::text = 'CHARGE'::text)
+index public.uk_fine_ledger_waive_ref CREATE UNIQUE INDEX uk_fine_ledger_waive_ref ON public.fine_ledger USING btree (ref_ledger_id) WHERE ((type)::text = 'WAIVE'::text)
+index public.uk_group_members_group_user CREATE UNIQUE INDEX uk_group_members_group_user ON public.group_members USING btree (group_id, user_id)
+index public.uk_invite_codes_code CREATE UNIQUE INDEX uk_invite_codes_code ON public.invite_codes USING btree (code)
+index public.uk_invite_codes_group CREATE UNIQUE INDEX uk_invite_codes_group ON public.invite_codes USING btree (group_id)
+index public.uk_social_accounts_provider_user CREATE UNIQUE INDEX uk_social_accounts_provider_user ON public.social_accounts USING btree (provider, provider_user_id)
+index public.users_pkey CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
 schema public
 sequence public.attendances_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
 sequence public.excuse_requests_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1

@@ -37,12 +37,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *       NULL 은 {@code column} 줄에서 보고, {@code NOT VALID} 이거나 {@code NO INHERIT} 인 NOT NULL 만 여기서 본다
  *   <li>{@code index}: 이름, 정의({@code pg_indexes.indexdef}). 제약이 만든 인덱스 포함
  *   <li>{@code sequence}: identity 시퀀스를 포함한 모든 시퀀스의 타입·시작값·증가값·범위·캐시·순환
- *   <li>{@code view}, {@code trigger}, {@code function}, {@code type}: 뷰(정의 포함), 사용자 트리거(정의 포함), 함수(본문
- *       해시), ENUM·도메인·범위·독립 복합 타입. 지금 스키마에는 없고, 생기면 기준 파일에 드러난다 (PostgreSQL ENUM 타입은
- *       CLAUDE.md 가 금지)
+ *   <li>{@code view}, {@code trigger}, {@code function}, {@code type}: 뷰(정의 포함), 사용자 트리거(정의 포함), 함수(반환
+ *       타입·volatility·security definer·설정·본문 해시), ENUM(라벨)·도메인(기반 타입·NOT NULL·기본값·CHECK)·범위·독립 복합
+ *       타입(이름만). 지금 스키마에는 없고, 생기면 기준 파일에 드러난다 (PostgreSQL ENUM 타입은 CLAUDE.md 가 금지)
  * </ul>
  *
- * <p>Flyway 기록 테이블({@code flyway_schema_history})은 Flyway 가 관리하므로 뺀다. 컬럼 순서와 권한(GRANT)은 보지 않는다.
+ * <p>모든 줄은 시스템 스키마 밖 전체를 대상으로 하고 스키마 이름을 앞에 붙인다. Flyway 기록 테이블({@code
+ * flyway_schema_history})은 Flyway 가 관리하므로 뺀다. 컬럼 순서, 권한(GRANT), 확장 버전은 보지 않는다.
  *
  * <p><b>새 마이그레이션을 추가하면 기준 파일도 함께 고친다.</b> 테스트는 실행할 때마다 실제 스키마를 {@value #ACTUAL_OUTPUT} 에
  * 쓴다. 바뀐 내용이 마이그레이션의 의도와 같은지 확인한 뒤 그 파일의 내용으로 기준 파일의 본문을 바꾼다. 스키마 변경이 PR
@@ -55,9 +56,13 @@ class SchemaContractTest {
   static final String EXPECTED_RESOURCE = "schema/expected-schema.txt";
   static final String ACTUAL_OUTPUT = "build/schema-contract/actual-schema.txt";
 
-  /** {@code n} 은 {@code pg_namespace} 별칭. PostgreSQL 이 관리하는 스키마를 뺀다. */
-  private static final String USER_SCHEMA =
-      " n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_%'";
+  /** PostgreSQL 이 관리하는 스키마(pg_catalog, information_schema, pg_toast, pg_temp_N 등)를 빼는 조건. */
+  private static String userSchema(String column) {
+    return " " + column + " not in ('pg_catalog', 'information_schema')"
+        + " and " + column + " not like 'pg\\_%'";
+  }
+
+  private static final String USER_SCHEMA = userSchema("n.nspname");
 
   private static final String SCHEMAS_SQL =
       "select format('schema %s', n.nspname) from pg_namespace n where" + USER_SCHEMA;
@@ -79,8 +84,8 @@ class SchemaContractTest {
           + " and c.relkind in ('r', 'p') and c.relname <> 'flyway_schema_history'";
 
   private static final String COLUMNS_SQL =
-      "select format('column %s.%s %s%s%s%s%s',"
-          + " c.relname, a.attname, format_type(a.atttypid, a.atttypmod),"
+      "select format('column %s.%s.%s %s%s%s%s%s',"
+          + " n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod),"
           + " case when a.attcollation <> t.typcollation"
           + " then ' collate ' || quote_ident(co.collname) else '' end,"
           + " case when a.attnotnull then ' not null' else '' end,"
@@ -93,35 +98,44 @@ class SchemaContractTest {
           + " join pg_type t on t.oid = a.atttypid"
           + " left join pg_collation co on co.oid = a.attcollation"
           + " left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum"
-          + " where n.nspname = 'public' and c.relkind in ('r', 'p')"
+          + " where"
+          + USER_SCHEMA
+          + " and c.relkind in ('r', 'p')"
           + " and c.relname <> 'flyway_schema_history'"
           + " and a.attnum > 0 and not a.attisdropped";
 
   private static final String CONSTRAINTS_SQL =
-      "select format('constraint %s.%s %s %s',"
-          + " c.relname, con.conname, con.contype, pg_get_constraintdef(con.oid))"
+      "select format('constraint %s.%s.%s %s %s',"
+          + " n.nspname, c.relname, con.conname, con.contype, pg_get_constraintdef(con.oid))"
           + " from pg_constraint con"
           + " join pg_class c on c.oid = con.conrelid"
           + " join pg_namespace n on n.oid = c.relnamespace"
-          + " where n.nspname = 'public' and c.relname <> 'flyway_schema_history'"
+          + " where"
+          + USER_SCHEMA
+          + " and c.relname <> 'flyway_schema_history'"
           // PostgreSQL 18 은 NOT NULL 도 contype 'n' 으로 기록한다. 보통의 NOT NULL 은 column 줄이 보므로 빼고,
           // attnotnull 만으로는 구별되지 않는 NOT VALID(기존 NULL 행이 남을 수 있음)와 NO INHERIT 만 남긴다.
           + " and (con.contype <> 'n' or not con.convalidated or con.connoinherit)";
 
   private static final String INDEXES_SQL =
-      "select format('index %s %s', indexname, indexdef)"
+      "select format('index %s.%s %s', schemaname, indexname, indexdef)"
           + " from pg_indexes"
-          + " where schemaname = 'public' and tablename <> 'flyway_schema_history'";
+          + " where"
+          + userSchema("schemaname")
+          + " and tablename <> 'flyway_schema_history'";
 
   private static final String SEQUENCES_SQL =
       "select format('sequence %s.%s %s start %s increment %s min %s max %s cache %s%s',"
           + " schemaname, sequencename, data_type, start_value, increment_by,"
           + " min_value, max_value, cache_size, case when cycle then ' cycle' else '' end)"
           + " from pg_sequences"
-          + " where schemaname not in ('pg_catalog', 'information_schema')";
+          + " where"
+          + userSchema("schemaname");
 
   private static final String VIEWS_SQL =
-      "select format('view %s.%s %s %s', n.nspname, c.relname, c.relkind, pg_get_viewdef(c.oid))"
+      "select format('view %s.%s %s %s', n.nspname, c.relname, c.relkind,"
+          // 뷰 정의는 여러 줄로 나오므로 공백을 한 칸으로 줄여 한 줄로 만든다.
+          + " regexp_replace(trim(pg_get_viewdef(c.oid)), '\\s+', ' ', 'g'))"
           + " from pg_class c"
           + " join pg_namespace n on n.oid = c.relnamespace"
           + " where"
@@ -129,7 +143,8 @@ class SchemaContractTest {
           + " and c.relkind in ('v', 'm')";
 
   private static final String TRIGGERS_SQL =
-      "select format('trigger %s.%s %s', c.relname, tg.tgname, pg_get_triggerdef(tg.oid))"
+      "select format('trigger %s.%s.%s %s',"
+          + " n.nspname, c.relname, tg.tgname, pg_get_triggerdef(tg.oid))"
           + " from pg_trigger tg"
           + " join pg_class c on c.oid = tg.tgrelid"
           + " join pg_namespace n on n.oid = c.relnamespace"
@@ -138,14 +153,30 @@ class SchemaContractTest {
           + " and not tg.tgisinternal";
 
   private static final String FUNCTIONS_SQL =
-      "select format('function %s %s %s', p.oid::regprocedure, p.prokind, md5(coalesce(p.prosrc, '')))"
+      "select format('function %s.%s returns %s kind %s volatile %s%s%s body %s',"
+          + " n.nspname, p.oid::regprocedure, coalesce(pg_get_function_result(p.oid), '-'),"
+          + " p.prokind, p.provolatile,"
+          + " case when p.prosecdef then ' security definer' else '' end,"
+          + " coalesce(' config ' || array_to_string(p.proconfig, ','), ''),"
+          // 본문은 길고 여러 줄이라 해시로 본다. SQL 표준 본문(BEGIN ATOMIC, RETURN)은 prosrc 가 비어 있어 함께 본다.
+          + " md5(coalesce(p.prosrc, '') || coalesce(pg_get_function_sqlbody(p.oid), '')))"
           + " from pg_proc p"
           + " join pg_namespace n on n.oid = p.pronamespace"
           + " where"
           + USER_SCHEMA;
 
   private static final String TYPES_SQL =
-      "select format('type %s.%s %s', n.nspname, t.typname, t.typtype)"
+      "select format('type %s.%s %s%s',"
+          + " n.nspname, t.typname, t.typtype,"
+          + " case t.typtype"
+          + " when 'e' then ' labels ' || (select string_agg(e.enumlabel, ',' order by e.enumsortorder)"
+          + " from pg_enum e where e.enumtypid = t.oid)"
+          + " when 'd' then ' base ' || format_type(t.typbasetype, t.typtypmod)"
+          + " || case when t.typnotnull then ' not null' else '' end"
+          + " || coalesce(' default ' || t.typdefault, '')"
+          + " || coalesce(' ' || (select string_agg(dc.conname || ' ' || pg_get_constraintdef(dc.oid),"
+          + " ', ' order by dc.conname) from pg_constraint dc where dc.contypid = t.oid), '')"
+          + " else '' end)"
           + " from pg_type t"
           + " join pg_namespace n on n.oid = t.typnamespace"
           + " left join pg_class c on c.oid = t.typrelid"
@@ -170,7 +201,7 @@ class SchemaContractTest {
   @Autowired private JdbcTemplate jdbcTemplate;
 
   @Test
-  @DisplayName("마이그레이션이 만든 컬럼·제약·인덱스가 기준 파일과 줄 단위로 같다")
+  @DisplayName("마이그레이션이 만든 스키마 객체(테이블·컬럼·제약·인덱스·시퀀스 등)가 기준 파일과 줄 단위로 같다")
   void migratedSchema_matchesExpectedSchemaFile() throws IOException {
     // given
     List<String> expected = readExpected();
@@ -212,6 +243,12 @@ class SchemaContractTest {
     List<String> lines = new ArrayList<>();
     for (String sql : SCHEMA_QUERIES) {
       lines.addAll(jdbcTemplate.queryForList(sql, String.class));
+    }
+    // 기준 파일은 줄 단위로 읽으므로, 줄바꿈이 든 항목은 기준 파일로 옮겨도 영원히 맞지 않는다. 쿼리에서 한 줄로 만든다.
+    for (String line : lines) {
+      if (line.contains("\n") || line.contains("\r")) {
+        throw new IllegalStateException("스키마 항목에 줄바꿈이 있어 기준 파일과 비교할 수 없습니다: " + line);
+      }
     }
     lines.sort(null);
     return lines;
