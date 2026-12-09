@@ -6,9 +6,18 @@
 #   2. build/schema-contract/actual-schema.txt 를 열어 바뀐 줄이 마이그레이션의 의도와 같은지 확인한다
 #   3. 이 설명 아래 본문을 그 파일의 내용으로 바꾼다
 #
-# column     테이블.컬럼 타입 [not null] [default ...] [identity ...]
-# constraint 테이블.이름 종류(p 기본키, u 유니크, c CHECK, f 외래키) 정의
-# index      이름 정의
+# 줄 형식 (어떤 카탈로그에서 뽑는지는 SchemaContractTest 의 쿼리 참고)
+#   schema     스키마 이름 (시스템 스키마 제외)
+#   extension  확장 이름
+#   table      스키마.테이블 [partitioned] [unlogged] [row level security [forced]]
+#   column     테이블.컬럼 타입 [collate ...] [not null] [default ...] [identity ...]
+#   constraint 테이블.이름 종류(p 기본키, u 유니크, c CHECK, f 외래키, n NOT VALID/NO INHERIT 인 NOT NULL) 정의
+#   index      이름 정의
+#   sequence   스키마.이름 타입 start increment min max cache [cycle]
+#   view, trigger, function, type  지금 스키마에는 없음. 생기면 여기에 줄이 더해진다
+#
+# 정의 문자열은 PostgreSQL 이 출력한 그대로다(pg_get_constraintdef, indexdef). 스키마는 그대로인데 PostgreSQL 버전이
+# 바뀌어 이 표기만 달라졌다면, 그 사실을 PR 에 적고 따로 커밋해 실제 스키마 변경과 섞이지 않게 한다.
 
 column attendances.arrived_at timestamp(6) with time zone
 column attendances.created_at timestamp(6) with time zone not null
@@ -139,6 +148,7 @@ constraint social_accounts.social_accounts_pkey p PRIMARY KEY (id)
 constraint social_accounts.social_accounts_provider_check c CHECK (((provider)::text = ANY ((ARRAY['GOOGLE'::character varying, 'KAKAO'::character varying])::text[])))
 constraint social_accounts.uk_social_accounts_provider_user u UNIQUE (provider, provider_user_id)
 constraint users.users_pkey p PRIMARY KEY (id)
+extension plpgsql
 index attendances_pkey CREATE UNIQUE INDEX attendances_pkey ON public.attendances USING btree (id)
 index excuse_requests_pkey CREATE UNIQUE INDEX excuse_requests_pkey ON public.excuse_requests USING btree (id)
 index fine_ledger_pkey CREATE UNIQUE INDEX fine_ledger_pkey ON public.fine_ledger USING btree (id)
@@ -161,3 +171,22 @@ index uk_invite_codes_code CREATE UNIQUE INDEX uk_invite_codes_code ON public.in
 index uk_invite_codes_group CREATE UNIQUE INDEX uk_invite_codes_group ON public.invite_codes USING btree (group_id)
 index uk_social_accounts_provider_user CREATE UNIQUE INDEX uk_social_accounts_provider_user ON public.social_accounts USING btree (provider, provider_user_id)
 index users_pkey CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
+schema public
+sequence public.attendances_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.excuse_requests_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.fine_ledger_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.group_members_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.invite_codes_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.meeting_groups_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.meetings_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.social_accounts_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+sequence public.users_id_seq bigint start 1 increment 1 min 1 max 9223372036854775807 cache 1
+table public.attendances
+table public.excuse_requests
+table public.fine_ledger
+table public.group_members
+table public.invite_codes
+table public.meeting_groups
+table public.meetings
+table public.social_accounts
+table public.users

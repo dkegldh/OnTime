@@ -28,7 +28,7 @@ Swagger: http://localhost:8080/swagger-ui.html
 
 - 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration/V{n}__설명.sql`)이 애플리케이션 시작 때 만듭니다. Hibernate 는 `ddl-auto: validate` 로 엔티티와 테이블·컬럼·타입이 맞는지만 확인하고, 어긋나면 애플리케이션이 뜨지 않습니다. (제약·인덱스는 확인하지 않음)
 - 스키마를 바꿀 때는 새 마이그레이션 파일을 추가합니다. 이미 적용된 파일을 고치면 체크섬이 달라져 Flyway 가 시작을 거부합니다.
-- 제약·인덱스·NOT NULL·기본값·컬럼 길이는 `SchemaContractTest` (#69) 가 확인합니다. Flyway 로 만든 DB의 PostgreSQL 카탈로그(`pg_attribute`, `pg_constraint`, `pg_indexes`)를 한 줄씩 뽑아 기준 파일 `src/test/resources/schema/expected-schema.txt` 와 줄 단위로 비교합니다. 새 마이그레이션을 추가하면 테스트가 실패하므로, 테스트가 실제 스키마를 써 두는 `build/schema-contract/actual-schema.txt` 에서 바뀐 줄이 의도와 같은지 확인하고 기준 파일 본문을 그 내용으로 바꿉니다. 스키마 변경이 PR diff 에 기준 파일의 줄 변화로 드러납니다.
+- 제약·인덱스·NOT NULL·기본값·컬럼 길이·시퀀스 옵션과 테이블 밖의 객체(뷰, 트리거, 함수, ENUM·도메인 타입, 확장, 스키마)는 `SchemaContractTest` (#69) 가 확인합니다. Flyway 로 만든 DB의 PostgreSQL 카탈로그(`pg_attribute`, `pg_constraint`, `pg_indexes`, `pg_sequences` 등)를 한 줄씩 뽑아 기준 파일 `src/test/resources/schema/expected-schema.txt` 와 줄 단위로 비교합니다. 새 마이그레이션을 추가하면 테스트가 실패하므로, 테스트가 실제 스키마를 써 두는 `build/schema-contract/actual-schema.txt` 에서 바뀐 줄이 의도와 같은지 확인하고 기준 파일 본문을 그 내용으로 바꿉니다. 스키마 변경이 PR diff 에 기준 파일의 줄 변화로 드러납니다.
 - `V1__init_schema.sql` 은 Flyway 전환(#67) 전 Hibernate `ddl-auto` 가 만들던 스키마와 부분 유니크 인덱스를 그대로 옮긴 것입니다. 두 방식으로 만든 DB의 `pg_dump --schema-only` 가 Flyway 기록 테이블 말고는 같은 것을 확인했습니다.
 - Flyway 전환 전에 만든 로컬 DB는 테이블은 있지만 Flyway 기록이 없어 애플리케이션이 뜨지 않습니다. 한 번 초기화합니다(로컬 데이터는 지워짐).
 
