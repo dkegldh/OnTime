@@ -6,8 +6,9 @@
 -- 잠금 만료가 time zone 차이만큼 어긋나고, 세션 time zone 이 다른 인스턴스가 잡힌 잠금을 바로 가져갈 수 있다.
 -- 엔티티가 아니라 ShedLock 만 읽고 쓰는 테이블이다.
 --
--- 운영 주의: 행을 지우지 않는다. ShedLock 은 한 번 만든 잠금 행을 메모리에 기억하고 그 뒤로는 UPDATE 만 하므로, 행이 지워지면
--- 재시작 전까지 모든 인스턴스가 잠금을 얻지 못해 스케줄러가 조용히 멈춘다. 잠금을 풀어야 하면 lock_until 을 과거로 UPDATE 한다.
+-- 운영 주의: 행을 지우지 않는다. ShedLock 은 한 번 만든 잠금 행을 메모리(WeakHashMap)에 기억하고 그 뒤로는 UPDATE 만 하므로,
+-- 행이 지워지면 그 기억이 GC 로 사라지거나 재시작할 때까지 잠금을 얻지 못해 스케줄러가 조용히 건너뛰기만 한다(언제 회복될지
+-- 보장할 수 없음). 잠금을 풀어야 하면 lock_until 을 과거로 UPDATE 한다.
 create table shedlock (
     name varchar(64) not null,
     lock_until timestamp not null,

@@ -38,7 +38,7 @@ Swagger: http://localhost:8080/swagger-ui.html
 
 ## ERD
 
-시각은 `TIMESTAMPTZ`(UTC 저장)입니다. 날짜(`DATE`)와 만나는 시각(`TIME`)은 KST 기준 값입니다.
+시각은 `TIMESTAMPTZ`(UTC 저장)입니다. (예외: ShedLock 전용 `shedlock` 테이블은 `TIMESTAMP`. 아래 "지각/결석 스케줄러" 참고) 날짜(`DATE`)와 만나는 시각(`TIME`)은 KST 기준 값입니다.
 enum은 `VARCHAR` + `CHECK` 제약으로 저장합니다.
 
 ```mermaid
@@ -279,9 +279,9 @@ erDiagram
   - 잠금은 `shedlock` 테이블(V2 마이그레이션)에 두고, 만료 판단은 인스턴스마다 다를 수 있는 서버 시계 대신 DB 시계로 합니다(`usingDbTime`). 판정 시각은 지금처럼 앱의 `Clock` 입니다.
   - `lockAtMostFor = 55s`: 잠금을 쥔 인스턴스가 죽어도 다음 분의 실행은 막지 않습니다. `lockAtLeastFor = 30s`: 실행이 일찍 끝나도 30초는 잠금을 쥐어, 시계가 조금 늦은 인스턴스가 같은 분의 실행을 다시 하지 않게 합니다.
   - `shedlock` 의 시각 컬럼은 `TIMESTAMPTZ` 가 아니라 `TIMESTAMP` 입니다. ShedLock 이 PostgreSQL 에서 `timezone('utc', CURRENT_TIMESTAMP)`(time zone 없는 UTC 값)로 쓰고 비교하므로, `TIMESTAMPTZ` 면 세션 time zone 이 다른 인스턴스 사이에서 잠금 만료가 어긋납니다.
-  - **`shedlock` 행을 지우지 않습니다.** ShedLock 은 한 번 만든 잠금 행을 기억하고 UPDATE 만 하므로, 지우면 재시작 전까지 스케줄러가 조용히 멈춥니다. 잠금을 풀어야 하면 `lock_until` 을 과거로 UPDATE 합니다.
+  - **`shedlock` 행을 지우지 않습니다.** ShedLock 은 한 번 만든 잠금 행을 메모리에 기억하고 UPDATE 만 하므로, 지우면 그 기억이 GC 로 사라지거나 재시작할 때까지 스케줄러가 조용히 건너뛰기만 합니다(언제 회복될지 보장할 수 없음). 잠금을 풀어야 하면 `lock_until` 을 과거로 UPDATE 합니다.
   - `LockAssert.assertLocked()` 는 쓰지 않습니다. 잠금 설정이 빠졌을 때 지각/결석 처리를 멈추게 하기보다, DB 방어로 계속 처리하는 쪽이 낫기 때문입니다. 잠금이 걸리는지는 `AttendanceDeadlineSchedulerLockTest` 가 확인합니다.
-- `ontime.scheduler.enabled=false` 면 스케줄러를 등록하지 않습니다. 통합 테스트는 `src/test/resources/config/application.yaml` 로 끄고, 처리 메서드를 직접 호출합니다. 실행 주기는 `ontime.scheduler.cron`(기본 `0 * * * * *`)이고, `-` 면 빈은 두되 자동 실행하지 않습니다(잠금 테스트가 프록시가 붙은 `run()` 을 직접 부를 때 사용).
+- `ontime.scheduler.enabled=false` 면 스케줄러를 등록하지 않습니다. 통합 테스트는 `src/test/resources/config/application.yaml` 로 끄고, 처리 메서드를 직접 호출합니다. 실행 주기는 `ontime.scheduler.cron`(기본 `0 * * * * *`, 기본값은 코드 한 곳에만 두고 설정 파일에는 적지 않음)이고, `-` 면 빈은 두되 자동 실행하지 않습니다(잠금 테스트가 프록시가 붙은 `run()` 을 직접 부를 때 사용. 운영에서 주면 지각/결석 처리가 멈춤).
 
 ### fine_ledger
 
