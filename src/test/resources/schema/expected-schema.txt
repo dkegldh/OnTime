@@ -94,6 +94,10 @@ column public.meetings.penalty_text character varying(100)
 column public.meetings.place_name character varying(50) not null
 column public.meetings.status character varying(20) not null
 column public.meetings.updated_at timestamp(6) with time zone not null
+column public.shedlock.lock_until timestamp without time zone not null
+column public.shedlock.locked_at timestamp without time zone not null
+column public.shedlock.locked_by character varying(255) not null
+column public.shedlock.name character varying(64) not null
 column public.social_accounts.created_at timestamp(6) with time zone not null
 column public.social_accounts.id bigint not null identity by default
 column public.social_accounts.provider character varying(20) not null
@@ -143,6 +147,7 @@ constraint public.meetings.fkjdt8dpi6nbmn0wpl433c3cmja f FOREIGN KEY (group_id) 
 constraint public.meetings.meetings_fine_type_check c CHECK (((fine_type)::text = ANY ((ARRAY['MONEY'::character varying, 'TEXT'::character varying])::text[])))
 constraint public.meetings.meetings_pkey p PRIMARY KEY (id)
 constraint public.meetings.meetings_status_check c CHECK (((status)::text = ANY ((ARRAY['SCHEDULED'::character varying, 'ONGOING'::character varying, 'CLOSED'::character varying])::text[])))
+constraint public.shedlock.shedlock_pkey p PRIMARY KEY (name)
 constraint public.social_accounts.fk6rmxxiton5yuvu7ph2hcq2xn7 f FOREIGN KEY (user_id) REFERENCES users(id)
 constraint public.social_accounts.social_accounts_pkey p PRIMARY KEY (id)
 constraint public.social_accounts.social_accounts_provider_check c CHECK (((provider)::text = ANY ((ARRAY['GOOGLE'::character varying, 'KAKAO'::character varying])::text[])))
@@ -161,6 +166,7 @@ index public.idx_social_accounts_user CREATE INDEX idx_social_accounts_user ON p
 index public.invite_codes_pkey CREATE UNIQUE INDEX invite_codes_pkey ON public.invite_codes USING btree (id)
 index public.meeting_groups_pkey CREATE UNIQUE INDEX meeting_groups_pkey ON public.meeting_groups USING btree (id)
 index public.meetings_pkey CREATE UNIQUE INDEX meetings_pkey ON public.meetings USING btree (id)
+index public.shedlock_pkey CREATE UNIQUE INDEX shedlock_pkey ON public.shedlock USING btree (name)
 index public.social_accounts_pkey CREATE UNIQUE INDEX social_accounts_pkey ON public.social_accounts USING btree (id)
 index public.uk_attendances_meeting_user CREATE UNIQUE INDEX uk_attendances_meeting_user ON public.attendances USING btree (meeting_id, user_id)
 index public.uk_excuse_requests_pending_attendance CREATE UNIQUE INDEX uk_excuse_requests_pending_attendance ON public.excuse_requests USING btree (attendance_id) WHERE ((status)::text = 'PENDING'::text)
@@ -188,5 +194,6 @@ table public.group_members
 table public.invite_codes
 table public.meeting_groups
 table public.meetings
+table public.shedlock
 table public.social_accounts
 table public.users
