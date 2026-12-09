@@ -154,7 +154,9 @@ class SchemaContractTest {
 
   private static final String FUNCTIONS_SQL =
       "select format('function %s.%s returns %s kind %s volatile %s%s%s body %s',"
-          + " n.nspname, p.oid::regprocedure, coalesce(pg_get_function_result(p.oid), '-'),"
+          // regprocedure 는 search_path 밖 스키마면 스스로 스키마를 붙이므로 이름과 인자를 직접 조립한다.
+          + " n.nspname, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')',"
+          + " coalesce(pg_get_function_result(p.oid), '-'),"
           + " p.prokind, p.provolatile,"
           + " case when p.prosecdef then ' security definer' else '' end,"
           + " coalesce(' config ' || array_to_string(p.proconfig, ','), ''),"
