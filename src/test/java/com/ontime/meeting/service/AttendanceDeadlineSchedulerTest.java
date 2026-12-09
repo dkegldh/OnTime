@@ -6,6 +6,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -14,10 +15,20 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.config.CronTask;
+import org.springframework.scheduling.config.ScheduledTask;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 
 @ExtendWith(MockitoExtension.class)
 class AttendanceDeadlineSchedulerTest {
@@ -116,6 +127,45 @@ class AttendanceDeadlineSchedulerTest {
     contextRunner()
         .withPropertyValues("ontime.scheduler.enabled=true")
         .run(context -> assertThat(context).hasSingleBean(AttendanceDeadlineScheduler.class));
+  }
+
+  @Test
+  @DisplayName("ontime.scheduler.cron 이 없으면 매분 0초에 실행하도록 등록한다 (운영 기본값)")
+  void schedule_cronPropertyMissing_everyMinuteAtSecondZero() {
+    contextRunner()
+        .withUserConfiguration(SchedulingEnabled.class)
+        .run(
+            context -> {
+              List<String> crons =
+                  context.getBean(ScheduledTaskHolder.class).getScheduledTasks().stream()
+                      .map(ScheduledTask::getTask)
+                      .filter(CronTask.class::isInstance)
+                      .map(task -> ((CronTask) task).getExpression())
+                      .toList();
+              assertThat(crons).containsExactly("0 * * * * *");
+            });
+  }
+
+  @Configuration(proxyBeanMethods = false)
+  @EnableScheduling
+  static class SchedulingEnabled {}
+
+  /**
+   * 기본값(매분 0초)은 코드 한 곳에만 둔다. 운영 설정 파일이 {@code ontime.scheduler.cron} 을 덮어쓰면(예: {@code "-"}) 위 기본값
+   * 테스트는 통과하는데 지각/결석 처리가 멈추거나 주기가 바뀌므로, 설정 파일에 키가 없는지 직접 본다.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"application.yaml", "application-local.yaml"})
+  @DisplayName("운영 설정 파일은 ontime.scheduler.cron 을 덮어쓰지 않는다")
+  void configFile_doesNotOverrideSchedulerCron(String fileName) throws IOException {
+    // given
+    List<PropertySource<?>> documents =
+        new YamlPropertySourceLoader().load(fileName, new ClassPathResource(fileName));
+
+    // then
+    assertThat(documents).isNotEmpty();
+    assertThat(documents)
+        .allSatisfy(document -> assertThat(document.getProperty("ontime.scheduler.cron")).isNull());
   }
 
   @Test

@@ -38,7 +38,7 @@ Swagger: http://localhost:8080/swagger-ui.html
 
 ## ERD
 
-시각은 `TIMESTAMPTZ`(UTC 저장)입니다. 날짜(`DATE`)와 만나는 시각(`TIME`)은 KST 기준 값입니다.
+시각은 `TIMESTAMPTZ`(UTC 저장)입니다. (예외: ShedLock 전용 `shedlock` 테이블은 `TIMESTAMP`. 아래 "지각/결석 스케줄러" 참고) 날짜(`DATE`)와 만나는 시각(`TIME`)은 KST 기준 값입니다.
 enum은 `VARCHAR` + `CHECK` 제약으로 저장합니다.
 
 ```mermaid
@@ -274,8 +274,14 @@ erDiagram
 - 한 회차의 처리 순서: `SCHEDULED` 면 `ONGOING` → `READY/MOVING/LATE` 행에 지각/결석 적용 → 확정 행(`LATE_ARRIVED`, `ABSENT`)에 벌금 부과 → 결석 시각 정각부터는 `CLOSED`. 서버가 멈춰 있다 결석 시각 뒤에 처음 돌아도 한 번에 `SCHEDULED → ONGOING → CLOSED` 까지 처리합니다.
 - 부과와 회차 종료가 같은 트랜잭션이므로 `CLOSED` 회차의 확정 행은 항상 부과되어 있습니다. 부과가 실패하면 그 회차의 전이도 함께 롤백되고 다음 실행에서 다시 처리됩니다.
 - 참석 행은 한 번에 읽고 전이·확정 판정을 메모리에서 합니다. 전이 뒤에 참석 행을 다시 조회하면 AUTO flush로 UPDATE가 트랜잭션 중간에 나가 행 잠금을 커밋까지 쥐게 되고, 그동안 같은 행의 도착 요청이 기다리기 때문입니다.
-- 동시성: 출발/도착 버튼과 스케줄러가 같은 참석 행을 바꾸면 `@Version` 으로 나중 커밋이 실패합니다. 버튼 쪽은 서버가 한 번 다시 판정하고(위 "참석" 참고), 스케줄러 쪽은 그 회차를 롤백하고 다음 실행에서 다시 처리합니다. 유예 뒤 도착이면 어느 쪽이 먼저든 최종 상태는 `LATE_ARRIVED` 로 같습니다. 경계에서 버튼이 지면(결석 시각 직전 도착이 ABSENT 커밋에 짐, 유예 끝 직전 출발이 LATE 커밋에 짐) 경계 뒤에 누른 것과 같은 `409 INVALID_STATE` 입니다. 처음 누른 시각으로 되돌리지 않습니다(판정은 처리 시점의 서버 시각 기준). 여러 인스턴스가 동시에 돌아도 회차 행을 비관적 락(`SELECT ... FOR UPDATE`)으로 읽어 같은 회차의 처리는 하나씩 진행되므로, 같은 결과이고 참석 행은 한 번만 바뀝니다. (잠그지 않으면 이전 시각을 든 인스턴스가 닫힌 회차를 `ONGOING` 으로 덮어쓸 수 있음. `meetings` 에는 `@Version` 이 없음) ShedLock은 Phase 6입니다.
-- `ontime.scheduler.enabled=false` 면 스케줄러를 등록하지 않습니다. 통합 테스트는 `src/test/resources/config/application.yaml` 로 끄고, 처리 메서드를 직접 호출합니다.
+- 동시성: 출발/도착 버튼과 스케줄러가 같은 참석 행을 바꾸면 `@Version` 으로 나중 커밋이 실패합니다. 버튼 쪽은 서버가 한 번 다시 판정하고(위 "참석" 참고), 스케줄러 쪽은 그 회차를 롤백하고 다음 실행에서 다시 처리합니다. 유예 뒤 도착이면 어느 쪽이 먼저든 최종 상태는 `LATE_ARRIVED` 로 같습니다. 경계에서 버튼이 지면(결석 시각 직전 도착이 ABSENT 커밋에 짐, 유예 끝 직전 출발이 LATE 커밋에 짐) 경계 뒤에 누른 것과 같은 `409 INVALID_STATE` 입니다. 처음 누른 시각으로 되돌리지 않습니다(판정은 처리 시점의 서버 시각 기준). 여러 인스턴스가 동시에 돌아도 회차 행을 비관적 락(`SELECT ... FOR UPDATE`)으로 읽어 같은 회차의 처리는 하나씩 진행되므로, 같은 결과이고 참석 행은 한 번만 바뀝니다. (잠그지 않으면 이전 시각을 든 인스턴스가 닫힌 회차를 `ONGOING` 으로 덮어쓸 수 있음. `meetings` 에는 `@Version` 이 없음)
+- 다중 인스턴스(#71): ShedLock 잠금(`attendanceDeadlineScheduler`)을 얻은 인스턴스 하나만 그 분의 실행을 하고, 나머지는 기다리지 않고 건너뜁니다. 잠금은 중복 실행을 줄이는 앞단 방어이고, 정합성은 위의 DB 방어(회차 행 비관적 락, 참석 행 `@Version`, 원장 부분 유니크 인덱스)가 지킵니다. 잠금 없이 실행이 겹쳐도 결과는 같습니다.
+  - 잠금은 `shedlock` 테이블(V2 마이그레이션)에 두고, 만료 판단은 인스턴스마다 다를 수 있는 서버 시계 대신 DB 시계로 합니다(`usingDbTime`). 판정 시각은 지금처럼 앱의 `Clock` 입니다.
+  - `lockAtMostFor = 55s`: 잠금을 쥔 인스턴스가 죽어도 다음 분의 실행은 막지 않습니다. `lockAtLeastFor = 30s`: 실행이 일찍 끝나도 30초는 잠금을 쥐어, 시계가 조금 늦은 인스턴스가 같은 분의 실행을 다시 하지 않게 합니다.
+  - `shedlock` 의 시각 컬럼은 `TIMESTAMPTZ` 가 아니라 `TIMESTAMP` 입니다. ShedLock 이 PostgreSQL 에서 `timezone('utc', CURRENT_TIMESTAMP)`(time zone 없는 UTC 값)로 쓰고 비교하므로, `TIMESTAMPTZ` 면 세션 time zone 이 다른 인스턴스 사이에서 잠금 만료가 어긋납니다.
+  - **`shedlock` 행을 지우지 않습니다.** ShedLock 은 한 번 만든 잠금 행을 메모리에 기억하고 UPDATE 만 하므로, 지우면 그 기억이 GC 로 사라지거나 재시작할 때까지 스케줄러가 조용히 건너뛰기만 합니다(언제 회복될지 보장할 수 없음). 잠금을 풀어야 하면 `lock_until` 을 과거로 UPDATE 합니다.
+  - `LockAssert.assertLocked()` 는 쓰지 않습니다. 잠금 설정이 빠졌을 때 지각/결석 처리를 멈추게 하기보다, DB 방어로 계속 처리하는 쪽이 낫기 때문입니다. 잠금이 걸리는지는 `AttendanceDeadlineSchedulerLockTest` 가 확인합니다.
+- `ontime.scheduler.enabled=false` 면 스케줄러를 등록하지 않습니다. 통합 테스트는 `src/test/resources/config/application.yaml` 로 끄고, 처리 메서드를 직접 호출합니다. 실행 주기는 `ontime.scheduler.cron`(기본 `0 * * * * *`, 기본값은 코드 한 곳에만 두고 설정 파일에는 적지 않음)이고, `-` 면 빈은 두되 자동 실행하지 않습니다(잠금 테스트가 프록시가 붙은 `run()` 을 직접 부를 때 사용. 운영에서 주면 지각/결석 처리가 멈춤).
 
 ### fine_ledger
 

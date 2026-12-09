@@ -83,6 +83,7 @@ com.ontime
 - `LocalDateTime.now()`, `Instant.now()`, `System.currentTimeMillis()` 를 직접 호출하지 않습니다.
 - `Clock` 빈은 마이크로초로 내림한 시각을 줍니다(`MicrosecondClock`). DB `TIMESTAMPTZ` 가 마이크로초 아래를 반올림해 판정 시각과 저장 시각이 어긋나는 것을 막습니다. `Clock.tick` 은 쓰지 않습니다. (JDK 17에서 1ms 미만 tick의 `millis()` 가 `/ by zero`)
 - 엔티티의 시각 필드는 `Instant`, DB 타입은 `TIMESTAMPTZ` 입니다. 저장은 UTC, 표시는 프론트가 Asia/Seoul로 합니다.
+  - 예외: ShedLock 전용 `shedlock` 테이블의 시각 컬럼은 `TIMESTAMP` 입니다. ShedLock 이 PostgreSQL 에서 time zone 없는 UTC 값(`timezone('utc', CURRENT_TIMESTAMP)`)으로 쓰고 비교하므로, `TIMESTAMPTZ` 면 세션 time zone 이 다른 인스턴스 사이에서 잠금 만료가 어긋납니다. (V2 마이그레이션, README "지각/결석 스케줄러" 참고)
 - 날짜만 필요한 값(정기 모임 시작일 등)은 `LocalDate`, 만나는 시각은 `LocalTime` (KST 기준)입니다.
 
 ### 엔티티
