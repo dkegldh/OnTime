@@ -17,6 +17,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.config.CronTask;
+import org.springframework.scheduling.config.ScheduledTask;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 @ExtendWith(MockitoExtension.class)
@@ -117,6 +122,27 @@ class AttendanceDeadlineSchedulerTest {
         .withPropertyValues("ontime.scheduler.enabled=true")
         .run(context -> assertThat(context).hasSingleBean(AttendanceDeadlineScheduler.class));
   }
+
+  @Test
+  @DisplayName("ontime.scheduler.cron 이 없으면 매분 0초에 실행하도록 등록한다 (운영 기본값)")
+  void schedule_cronPropertyMissing_everyMinuteAtSecondZero() {
+    contextRunner()
+        .withUserConfiguration(SchedulingEnabled.class)
+        .run(
+            context -> {
+              List<String> crons =
+                  context.getBean(ScheduledTaskHolder.class).getScheduledTasks().stream()
+                      .map(ScheduledTask::getTask)
+                      .filter(CronTask.class::isInstance)
+                      .map(task -> ((CronTask) task).getExpression())
+                      .toList();
+              assertThat(crons).containsExactly("0 * * * * *");
+            });
+  }
+
+  @Configuration(proxyBeanMethods = false)
+  @EnableScheduling
+  static class SchedulingEnabled {}
 
   @Test
   @DisplayName("ontime.scheduler.enabled=false 면 스케줄러를 등록하지 않는다")

@@ -11,6 +11,7 @@ import com.ontime.support.MutableClockConfig;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -22,6 +23,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
+import net.javacrumbs.shedlock.core.ClockProvider;
 import net.javacrumbs.shedlock.core.LockConfiguration;
 import net.javacrumbs.shedlock.core.LockProvider;
 import net.javacrumbs.shedlock.core.SimpleLock;
@@ -51,6 +53,15 @@ class AttendanceDeadlineSchedulerLockTest {
   /** time zone 테스트용 잠금 설정의 생성 시각. usingDbTime 은 DB 시계를 쓰므로 값 자체는 판정에 쓰이지 않는다. */
   private static final Instant LOCK_CREATED_AT = Instant.parse("2026-12-31T10:00:00Z");
 
+  /**
+   * 운영 잠금 이름. {@link AttendanceDeadlineScheduler#LOCK_NAME} 을 참조하지 않고 손으로 적는다. 이름이 바뀌면 배포 중 이전
+   * 버전과 새 버전 인스턴스가 서로 다른 잠금을 잡아 함께 실행하므로, 바뀌면 테스트가 실패해야 한다.
+   */
+  private static final String LOCK_NAME = "attendanceDeadlineScheduler";
+
+  private static final String HELD_SECONDS_SQL =
+      "select extract(epoch from lock_until - locked_at) from shedlock where name = ?";
+
   @Autowired private AttendanceDeadlineScheduler scheduler;
   @Autowired private JdbcTemplate jdbcTemplate;
   @Autowired private DataSource dataSource;
@@ -71,7 +82,7 @@ class AttendanceDeadlineSchedulerLockTest {
 
   /**
    * 잠금 행은 지우지 않고 만료시킨다. ShedLock 은 만든 잠금 행을 기억하고 UPDATE 만 하므로, 지우면 이 컨텍스트의 다음 테스트가
-   * 잠금을 얻지 못한다. ({@link DatabaseCleaner} 도 {@code shedlock} 은 비우지 않는다)
+   * 잠금을 얻지 못할 수 있다. ({@link DatabaseCleaner} 도 {@code shedlock} 은 비우지 않는다)
    */
   @AfterEach
   void tearDown() {
@@ -116,8 +127,51 @@ class AttendanceDeadlineSchedulerLockTest {
   }
 
   @Test
-  @DisplayName("실행이 일찍 끝나도 잠금은 locked_at + 30초(lockAtLeastFor)까지 남아, 그 사이의 run()은 건너뛴다")
-  void run_finishedEarly_lockHeldForLockAtLeastFor() {
+  @DisplayName("실행 중에는 잠금이 locked_at + 55초(lockAtMostFor)까지 잡혀 있어, 잠금을 쥔 인스턴스가 죽어도 다음 분의 실행을 막지 않는다")
+  void run_whileRunning_lockHeldForLockAtMostFor() throws Exception {
+    // given: 실행이 처리 도중에 멈춰 잠금을 쥐고 있게 한다.
+    CountDownLatch runEntered = new CountDownLatch(1);
+    CountDownLatch releaseRun = new CountDownLatch(1);
+    willAnswer(
+            invocation -> {
+              runsStarted.incrementAndGet();
+              runEntered.countDown();
+              releaseRun.await(10, TimeUnit.SECONDS);
+              return List.of();
+            })
+        .given(attendanceDeadlineService)
+        .findMeetingIdsToProcess(any());
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      executor.submit(scheduler::run);
+      assertThat(runEntered.await(10, TimeUnit.SECONDS)).isTrue();
+
+      // when
+      Double heldSeconds = jdbcTemplate.queryForObject(HELD_SECONDS_SQL, Double.class, LOCK_NAME);
+
+      // then
+      assertThat(heldSeconds).isEqualTo(55.0);
+    } finally {
+      releaseRun.countDown();
+      executor.shutdown();
+      assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+    }
+  }
+
+  @Test
+  @DisplayName("실행이 일찍 끝나도 잠금은 locked_at + 30초(lockAtLeastFor)까지 남는다")
+  void run_finishedEarly_lockUntilIsLockedAtPlusLockAtLeastFor() {
+    // when
+    scheduler.run();
+
+    // then
+    Double heldSeconds = jdbcTemplate.queryForObject(HELD_SECONDS_SQL, Double.class, LOCK_NAME);
+    assertThat(heldSeconds).isEqualTo(30.0);
+  }
+
+  @Test
+  @DisplayName("lockAtLeastFor 안에 다시 부른 run()은 실행하지 않는다 (시계가 늦은 인스턴스의 같은 분 재실행 방지)")
+  void run_withinLockAtLeastFor_skipped() {
     // given
     scheduler.run();
 
@@ -126,12 +180,6 @@ class AttendanceDeadlineSchedulerLockTest {
 
     // then
     assertThat(runsStarted).hasValue(1);
-    Double heldSeconds =
-        jdbcTemplate.queryForObject(
-            "select extract(epoch from lock_until - locked_at) from shedlock where name = ?",
-            Double.class,
-            AttendanceDeadlineScheduler.LOCK_NAME);
-    assertThat(heldSeconds).isEqualTo(30.0);
   }
 
   @Test
@@ -149,7 +197,43 @@ class AttendanceDeadlineSchedulerLockTest {
   }
 
   @Test
-  @DisplayName("세션 time zone이 Asia/Seoul인 인스턴스가 잡은 잠금을 UTC 세션 인스턴스가 가져가지 못하고, 잠금 시각은 DB의 UTC 현재 시각이다")
+  @DisplayName("runAt()에는 잠금이 없어, run()의 잠금이 남아 있어도 실행한다")
+  void runAt_whileRunLockHeld_stillRuns() {
+    // given: run() 의 잠금이 lockAtLeastFor 동안 남아 있다.
+    scheduler.run();
+
+    // when: 프록시가 붙은 빈에서 runAt 을 부른다.
+    scheduler.runAt(LOCK_CREATED_AT);
+
+    // then
+    assertThat(runsStarted).hasValue(2);
+  }
+
+  @Test
+  @DisplayName("앱 서버 시계가 어긋나도 잠금 시각은 DB 시계(usingDbTime)로 기록된다")
+  void run_appServerClockSkewed_lockTimesFollowDbClock() {
+    // given: ShedLock 이 쓰는 앱 서버 시계를 1시간 앞으로 어긋나게 한다. usingDbTime 이 빠지면 이 시계로 기록된다.
+    ClockProvider.setClock(Clock.offset(Clock.systemUTC(), Duration.ofHours(1)));
+    try {
+      // when
+      scheduler.run();
+    } finally {
+      // ShedLock 의 기본 시계로 되돌린다. (static 상태. 테스트는 병렬로 돌지 않음)
+      ClockProvider.setClock(Clock.systemUTC());
+    }
+
+    // then
+    Double lagSeconds =
+        jdbcTemplate.queryForObject(
+            "select extract(epoch from timezone('utc', now()) - locked_at)"
+                + " from shedlock where name = ?",
+            Double.class,
+            LOCK_NAME);
+    assertThat(lagSeconds).isBetween(0.0, 10.0);
+  }
+
+  @Test
+  @DisplayName("세션 time zone이 Asia/Seoul인 인스턴스가 잡은 잠금을 UTC 세션 인스턴스가 가져가지 못한다 (TIMESTAMP 컬럼)")
   void lock_heldBySeoulSession_notAcquirableByUtcSession() throws SQLException {
     Connection seoul = dataSource.getConnection();
     Connection utc = dataSource.getConnection();
@@ -168,12 +252,7 @@ class AttendanceDeadlineSchedulerLockTest {
 
       // then: TIMESTAMPTZ 컬럼이었다면 서울 세션이 쓴 잠금 시각이 9시간 이른 시각으로 해석되어 이미 만료된 잠금이 된다.
       assertThat(utcLock).isEmpty();
-      Double lagSeconds =
-          jdbcTemplate.queryForObject(
-              "select extract(epoch from timezone('utc', now()) - locked_at)"
-                  + " from shedlock where name = 'timezone-test'",
-              Double.class);
-      assertThat(lagSeconds).isBetween(0.0, 10.0);
+      seoulLock.get().unlock();
     } finally {
       // 풀 커넥션이므로 세션 time zone 을 되돌린 뒤 돌려준다.
       resetTimeZoneAndClose(seoul);
@@ -199,7 +278,10 @@ class AttendanceDeadlineSchedulerLockTest {
     }
   }
 
-  /** 주어진 커넥션 하나만 쓰는 잠금 제공자. 운영 설정({@code SchedulingConfig})과 같은 {@code usingDbTime}. */
+  /**
+   * 주어진 커넥션 하나만 쓰는 잠금 제공자. 세션 time zone 을 인스턴스마다 다르게 두려고 운영 빈 대신 만든다. 설정은 운영
+   * ({@code SchedulingConfig})과 같은 {@code usingDbTime} 이고, 운영 빈이 DB 시계를 쓰는지는 위의 시계 어긋남 테스트가 본다.
+   */
   private static LockProvider lockProviderOn(Connection connection) {
     return new JdbcTemplateLockProvider(
         JdbcTemplateLockProvider.Configuration.builder()
