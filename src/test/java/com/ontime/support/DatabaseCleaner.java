@@ -14,8 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *
  * <p>ShedLock 잠금 테이블({@code shedlock})도 비우지 않는다. ShedLock 은 한 번 만든 잠금 행을 메모리에 기억하고 그 뒤로는
  * UPDATE 만 하므로, 행이 지워지면 같은 컨텍스트에서는 잠금을 다시 얻지 못해(기억이 GC 로 사라지기 전까지) 스케줄러가 조용히
- * 건너뛰기만 한다. 잠금을 풀어야
- * 하는 테스트는 {@code lock_until} 을 과거로 바꾼다.
+ * 건너뛰기만 한다. 잠금을 풀어야 하는 테스트는 {@code lock_until} 을 과거로 바꾼다.
  */
 public final class DatabaseCleaner {
 
