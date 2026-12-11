@@ -77,9 +77,11 @@ public class GlobalExceptionHandler {
    * 위 핸들러가 잡지 않은 모든 예외. 더 구체적인 핸들러가 있으면 그쪽이 먼저 쓰인다.
    *
    * <ul>
-   *   <li>Spring MVC 표준 예외: {@link #FRAMEWORK_ERROR_CODES} 에 있는 상태면 그 {@code ErrorCode} 로 응답하고, Spring 이
-   *       정한 헤더({@code Allow}, {@code Accept} 등)는 그대로 붙인다. 없는 상태(406 등)는 다시 던져 Spring 기본 처리에
-   *       맡긴다. 406 은 클라이언트가 JSON 을 받지 않겠다는 뜻이라 이 형식으로 쓸 수 없다.
+   *   <li>Spring MVC 표준 예외(4xx): {@link #FRAMEWORK_ERROR_CODES} 에 있는 상태면 그 {@code ErrorCode} 로 응답하고,
+   *       Spring 이 정한 헤더({@code Allow}, {@code Accept} 등)는 그대로 붙인다. 없는 상태(406 등)는 다시 던져 Spring 기본
+   *       처리에 맡긴다. 406 은 클라이언트가 JSON 을 받지 않겠다는 뜻이라 이 형식으로 쓸 수 없다.
+   *   <li>Spring MVC 표준 예외(5xx, 예: {@code MissingPathVariableException}): 서버 쪽 실수이므로 아래 서버 오류와 같이
+   *       로그를 남기고 500 으로 응답한다.
    *   <li>보안 예외: 다시 던져 Spring Security 가 401/403 으로 처리하게 한다.
    *   <li>클라이언트 연결 끊김: 응답을 쓸 수 없으므로 다시 던져 Spring 기본 처리(로그만)에 맡긴다.
    *   <li>그 밖: 처리하지 못한 서버 오류. 스택 트레이스는 로그에만 남기고 응답에는 내부 메시지를 넣지 않는다.
@@ -89,7 +91,8 @@ public class GlobalExceptionHandler {
    */
   @ExceptionHandler(Exception.class)
   public ResponseEntity<ErrorResponse> handleUnexpected(Exception e) throws Exception {
-    if (e instanceof org.springframework.web.ErrorResponse framework) {
+    if (e instanceof org.springframework.web.ErrorResponse framework
+        && !framework.getStatusCode().is5xxServerError()) {
       ErrorCode code = FRAMEWORK_ERROR_CODES.get(framework.getStatusCode().value());
       if (code == null) {
         throw e;
