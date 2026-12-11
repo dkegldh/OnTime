@@ -11,6 +11,11 @@ public enum ErrorCode {
   UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "로그인이 필요해요."),
   INVALID_LOGIN_CODE(HttpStatus.UNAUTHORIZED, "로그인 정보가 만료됐어요. 다시 로그인해 주세요."),
   INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "로그인이 만료됐어요. 다시 로그인해 주세요."),
+  NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 주소를 찾을 수 없어요."),
+  METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "지원하지 않는 요청 방식이에요."),
+  UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "지원하지 않는 요청 형식이에요."),
+  INTERNAL_SERVER_ERROR(
+      HttpStatus.INTERNAL_SERVER_ERROR, "일시적인 오류가 생겼어요. 잠시 후 다시 시도해 주세요."),
   NOT_GROUP_MEMBER(HttpStatus.FORBIDDEN, "그룹 멤버만 할 수 있어요."),
   OWNER_ONLY(HttpStatus.FORBIDDEN, "방장만 할 수 있어요."),
   INVALID_INVITE_CODE(HttpStatus.NOT_FOUND, "초대 코드를 찾을 수 없어요."),
