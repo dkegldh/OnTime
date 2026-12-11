@@ -328,8 +328,8 @@ erDiagram
   - 보안 필터(`JwtAuthenticationFilter`)가 토큰을 검증하고, 컨트롤러는 `@LoginUser Long userId` 로 사용자 id를 받습니다. API 에 `@LoginUser` 를 빠뜨려도 토큰 없이 열리지 않습니다.
   - 토큰 없이 없는 API 경로를 부르면 `401` 입니다. 토큰이 있으면 `404` 입니다. `/api/**` 가 아닌 경로는 인증이 없으면 `403` 입니다(Spring 기본 로그인 페이지로 리다이렉트하지 않음).
   - CORS preflight(`OPTIONS`)는 토큰 없이 통과합니다.
-- 에러 응답은 항상 `{ "code": "...", "message": "..." }` 입니다.
-  - Swagger 명세(`/v3/api-docs`)에는 `components.schemas` 에 `ErrorResponse` 와 `ErrorCode`(모든 에러 코드 enum, 설명에 코드별 HTTP 상태와 기본 메시지)가 있고, 모든 API 의 `default` 응답이 `ErrorResponse` 를 참조합니다. 인증 실패 `401` 도 같은 형식입니다. 단, `GlobalExceptionHandler` 가 잡지 않는 경우(처리하지 못한 서버 오류 `500`, 지원하지 않는 메서드 `405`·Content-Type `415`, 토큰이 있을 때 없는 경로 `404`)는 Spring 기본 에러 처리로 끝나 이 형식이 아닙니다. 엔드포인트별로 나올 수 있는 코드는 아래 API 별 "에러" 표를 봅니다.
+- 에러 응답은 `{ "code": "...", "message": "..." }` 입니다. 단, `GlobalExceptionHandler` 가 잡지 않는 경우(처리하지 못한 서버 오류 `500`, 지원하지 않는 메서드 `405`·Content-Type `415`, 토큰이 있을 때 없는 경로 `404`)는 Spring 기본 에러 처리로 끝나 이 형식이 아닙니다.
+  - Swagger 명세(`/v3/api-docs`)에는 `components.schemas` 에 `ErrorResponse` 와 `ErrorCode`(모든 에러 코드 enum, 설명에 코드별 HTTP 상태와 기본 메시지)가 있고, 모든 API 의 `default` 응답이 `ErrorResponse` 를 참조합니다. 인증 실패 `401` 도 같은 형식입니다. `default` 응답 설명에도 위 예외를 적었습니다. 엔드포인트별로 나올 수 있는 코드는 아래 API 별 "에러" 표를 봅니다.
 - 요청 값 검증에 실패하면 `400 VALIDATION_FAILED` 입니다. 어떤 규칙에 걸렸는지 알 수 있으면 `message` 가 `필드 이름: 안내 문구` 이고, 아니면 "입력값을 확인해 주세요." 입니다.
 
 ### 소셜 로그인
