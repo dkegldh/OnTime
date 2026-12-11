@@ -62,6 +62,8 @@ public class SwaggerConfig {
    * 붙여 프론트엔드가 생성한 타입에서 에러 응답과 {@code code} 값 목록을 쓸 수 있게 한다.
    *
    * <p>엔드포인트별로 나올 수 있는 에러 코드는 문서화하지 않는다. {@code default} 하나가 성공 응답이 아닌 모든 상태 코드를 뜻한다.
+   * 단, {@code GlobalExceptionHandler} 가 잡지 않는 예외(처리하지 못한 500, 405, 415, 토큰이 있을 때 없는 경로의 404)는 Spring
+   * 기본 에러 처리로 끝나 이 형식이 아니다. 응답 설명에 이 예외를 적는다.
    */
   @Bean
   public OpenApiCustomizer errorResponseCustomizer() {
@@ -118,7 +120,8 @@ public class SwaggerConfig {
     responses.setDefault(
         new ApiResponse()
             .description(
-                "에러. 인증이 필요한 API 에 토큰이 없거나 유효하지 않을 때의 401 UNAUTHORIZED 도 같은 형식이에요.")
+                "에러. 서버가 판단한 에러(ErrorCode)는 모두 이 형식이고, 인증이 필요한 API 에 토큰이 없거나 유효하지 않을 때의 401 UNAUTHORIZED 도 같아요."
+                    + " 예외: 처리하지 못한 서버 오류(500), 지원하지 않는 메서드(405)·Content-Type(415), 토큰이 있을 때 없는 경로(404)는 이 형식이 아니에요.")
             .content(
                 new Content()
                     .addMediaType(
