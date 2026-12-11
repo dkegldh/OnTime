@@ -170,8 +170,8 @@ class OpenApiErrorResponseTest {
   }
 
   @Test
-  @DisplayName("default 에러 응답 설명에 401 도 같은 형식이라는 것과 이 형식이 아닌 예외(500, 405, 415, 404)가 적혀 있다")
-  void defaultErrorResponse_descriptionMentionsUnauthorizedAndExceptions() {
+  @DisplayName("default 에러 응답 설명에 같은 형식인 공통 에러(401, 404, 405, 415, 500)와 본문이 없는 406 예외가 적혀 있다")
+  void defaultErrorResponse_descriptionMentionsCommonErrorsAnd406Exception() {
     // when
     String description =
         apiDocs
@@ -184,7 +184,9 @@ class OpenApiErrorResponseTest {
             .asString();
 
     // then
-    assertThat(description).contains("401 UNAUTHORIZED").contains("500", "405", "415", "404");
+    assertThat(description)
+        .contains("401 UNAUTHORIZED", "404 NOT_FOUND", "405", "415", "500 INTERNAL_SERVER_ERROR")
+        .contains("406 은 본문이 없어요");
   }
 
   @Test
