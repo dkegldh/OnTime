@@ -466,6 +466,18 @@ class AttendanceTest {
   }
 
   @Test
+  @DisplayName("반경 밖 거절 메시지에 10m 단위로 올린 거리와 회차 반경이 들어간다 (201.26m는 반올림하면 200m지만 210m로 보인다)")
+  void arrive_201mNorth_messageHasCeiledDistanceAndRadius() {
+    // given
+    Attendance attendance = readyAttendance();
+
+    // when & then
+    assertThatThrownBy(() -> attendance.arrive(IN_TIME, LAT_201M, PLACE_LNG))
+        .isInstanceOf(BusinessException.class)
+        .hasMessage("약속 장소에서 210m 떨어져 있어요. 200m 안에서 눌러 주세요.");
+  }
+
+  @Test
   @DisplayName("동쪽으로 199m 떨어진 곳에서는 도착할 수 있다 (경도 간격을 위도로 줄여 계산)")
   void arrive_199mEast_arrived() {
     // given
@@ -559,6 +571,28 @@ class AttendanceTest {
     // when & then
     assertArriveRejected(attendance, IN_TIME, LAT_199M, PLACE_LNG, ErrorCode.ARRIVE_TOO_FAR);
     assertNotArrived(attendance, AttendanceStatus.READY);
+  }
+
+  @Test
+  @DisplayName("반경 밖 거절 메시지의 반경은 회차의 반경이다 (반경 50m 회차에서 199.04m → 200m, 50m)")
+  void arrive_tooFar_messageUsesMeetingRadius() {
+    // given
+    Meeting smallRadius =
+        Meeting.oneTimeOf(
+            MeetingGroup.createOneTime(
+                "금요일 모임",
+                Place.of("강남역", PLACE_LAT, PLACE_LNG),
+                LocalDate.of(2026, 12, 4),
+                LocalTime.of(19, 0),
+                ArrivalRule.of(5, 60, 50),
+                FineRule.money(3000),
+                Instant.parse("2026-11-25T03:00:00Z")));
+    Attendance attendance = Attendance.ready(smallRadius, User.create("멤버"));
+
+    // when & then
+    assertThatThrownBy(() -> attendance.arrive(IN_TIME, LAT_199M, PLACE_LNG))
+        .isInstanceOf(BusinessException.class)
+        .hasMessage("약속 장소에서 200m 떨어져 있어요. 50m 안에서 눌러 주세요.");
   }
 
   @Test
