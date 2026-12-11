@@ -15,8 +15,10 @@ final class DistanceText {
 
   private DistanceText() {}
 
-  /** 예: {@code 201.3 → "210m"}, {@code 990.0 → "990m"}, {@code 995 → "1.0km"}, {@code 1234 → "1.3km"},
-   * {@code 12_345_678 → "12,345.7km"}. */
+  /**
+   * 예: {@code 201.3 → "210m"}, {@code 990.0 → "990m"}, {@code 995 → "1.0km"}, {@code 1234 →
+   * "1.3km"}, {@code 12_345_678 → "12,345.7km"}.
+   */
   static String of(double meters) {
     long tens = (long) Math.ceil(meters / 10);
     if (tens * 10 < METERS_PER_KM) {

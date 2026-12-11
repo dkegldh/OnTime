@@ -107,7 +107,8 @@ public class Attendance extends BaseTimeEntity {
    * </ul>
    *
    * <p>READY/MOVING/LATE가 아니면 {@code INVALID_STATE}, 약속 3시간 전보다 이르면 {@code MEETING_NOT_OPEN}, 결석 판정
-   * 시각이 지났으면(정각 포함) 스케줄러가 ABSENT로 바꿀 대상이라 {@code INVALID_STATE}, 반경 밖이면 {@code ARRIVE_TOO_FAR}(메시지에 거리와 반경).
+   * 시각이 지났으면(정각 포함) 스케줄러가 ABSENT로 바꿀 대상이라 {@code INVALID_STATE}, 반경 밖이면 {@code
+   * ARRIVE_TOO_FAR}(메시지에 거리와 반경).
    */
   public void arrive(Instant now, double latitude, double longitude) {
     if (status != AttendanceStatus.READY
