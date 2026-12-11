@@ -595,6 +595,49 @@ class AttendanceTest {
         .hasMessage("약속 장소에서 200m 떨어져 있어요. 50m 안에서 눌러 주세요.");
   }
 
+  /** 반경 200m 로 회차를 만든 뒤 그룹 반경만 50m 로 바꾼다. 판정과 안내는 회차 스냅샷(200m)을 따라야 한다. */
+  private static Attendance attendanceAfterGroupRadiusChangedTo50m() {
+    MeetingGroup group =
+        MeetingGroup.createOneTime(
+            "금요일 모임",
+            Place.of("강남역", PLACE_LAT, PLACE_LNG),
+            LocalDate.of(2026, 12, 4),
+            LocalTime.of(19, 0),
+            ArrivalRule.of(5, 60, 200),
+            FineRule.money(3000),
+            Instant.parse("2026-11-25T03:00:00Z"));
+    Meeting meeting = Meeting.oneTimeOf(group);
+    group.changeRules(
+        Place.of("강남역", PLACE_LAT, PLACE_LNG), ArrivalRule.of(5, 60, 50), FineRule.money(3000));
+    return Attendance.ready(meeting, User.create("멤버"));
+  }
+
+  @Test
+  @DisplayName("회차를 만든 뒤 그룹 반경이 50m로 줄어도 도착 판정은 회차 반경(200m)으로 한다 (199m 도착 인정)")
+  void arrive_groupRadiusChangedAfterSnapshot_judgedByMeetingRadius() {
+    // given
+    Attendance attendance = attendanceAfterGroupRadiusChangedTo50m();
+
+    // when
+    attendance.arrive(IN_TIME, LAT_199M, PLACE_LNG);
+
+    // then
+    assertThat(attendance.getStatus()).isEqualTo(AttendanceStatus.ARRIVED);
+  }
+
+  @Test
+  @DisplayName("회차를 만든 뒤 그룹 반경이 50m로 줄어도 반경 밖 메시지는 회차 반경(200m)을 안내한다")
+  void arrive_tooFar_groupRadiusChangedAfterSnapshot_messageUsesMeetingRadius() {
+    // given
+    Attendance attendance = attendanceAfterGroupRadiusChangedTo50m();
+
+    // when & then
+    assertThatThrownBy(() -> attendance.arrive(IN_TIME, LAT_201M, PLACE_LNG))
+        .isInstanceOf(BusinessException.class)
+        .hasMessage("약속 장소에서 210m 떨어져 있어요. 200m 안에서 눌러 주세요.");
+    assertNotArrived(attendance, AttendanceStatus.READY);
+  }
+
   @Test
   @DisplayName("거리가 반경과 정확히 같으면 도착으로 인정한다 (반경 0인 회차에서 장소 좌표 그대로 도착: 거리 0 = 반경 0)")
   void arrive_distanceEqualsRadius_arrived() {
