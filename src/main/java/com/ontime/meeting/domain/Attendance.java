@@ -107,7 +107,7 @@ public class Attendance extends BaseTimeEntity {
    * </ul>
    *
    * <p>READY/MOVING/LATE가 아니면 {@code INVALID_STATE}, 약속 3시간 전보다 이르면 {@code MEETING_NOT_OPEN}, 결석 판정
-   * 시각이 지났으면(정각 포함) 스케줄러가 ABSENT로 바꿀 대상이라 {@code INVALID_STATE}, 반경 밖이면 {@code ARRIVE_TOO_FAR}.
+   * 시각이 지났으면(정각 포함) 스케줄러가 ABSENT로 바꿀 대상이라 {@code INVALID_STATE}, 반경 밖이면 {@code ARRIVE_TOO_FAR}(메시지에 거리와 반경).
    */
   public void arrive(Instant now, double latitude, double longitude) {
     if (status != AttendanceStatus.READY
@@ -121,12 +121,22 @@ public class Attendance extends BaseTimeEntity {
     if (meeting.isAbsentAt(now)) {
       throw new BusinessException(ErrorCode.INVALID_STATE);
     }
-    if (!meeting.isWithinArrivalRadius(latitude, longitude)) {
-      throw new BusinessException(ErrorCode.ARRIVE_TOO_FAR);
+    double distance = meeting.distanceFromPlaceMeters(latitude, longitude);
+    if (!meeting.isWithinArrivalRadius(distance)) {
+      throw new BusinessException(ErrorCode.ARRIVE_TOO_FAR, tooFarMessage(distance));
     }
     boolean late = status == AttendanceStatus.LATE || meeting.isLateAt(now);
     this.status = late ? AttendanceStatus.LATE_ARRIVED : AttendanceStatus.ARRIVED;
     this.arrivedAt = now;
+  }
+
+  /** 반경 밖 안내. 예: "약속 장소에서 320m 떨어져 있어요. 100m 안에서 눌러 주세요." (거리 표시 규칙은 {@link DistanceText}) */
+  private String tooFarMessage(double distanceMeters) {
+    return "약속 장소에서 "
+        + DistanceText.of(distanceMeters)
+        + " 떨어져 있어요. "
+        + meeting.getArrivalRule().getArrivalRadiusM()
+        + "m 안에서 눌러 주세요.";
   }
 
   /**

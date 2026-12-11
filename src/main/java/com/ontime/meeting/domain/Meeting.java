@@ -153,11 +153,14 @@ public class Meeting extends BaseTimeEntity {
     return !now.isBefore(meetingAt.plus(Duration.ofMinutes(arrivalRule.getAbsentAfterMinutes())));
   }
 
-  /** 위치가 약속 장소에서 도착 인정 반경(회차 스냅샷) 안인지. 반경과 같은 거리는 안으로 본다. */
-  public boolean isWithinArrivalRadius(double latitude, double longitude) {
-    double distance =
-        GeoDistance.meters(place.getLatitude(), place.getLongitude(), latitude, longitude);
-    return distance <= arrivalRule.getArrivalRadiusM();
+  /** 위치에서 약속 장소(회차 스냅샷)까지의 거리(m). 하버사인 공식. */
+  public double distanceFromPlaceMeters(double latitude, double longitude) {
+    return GeoDistance.meters(place.getLatitude(), place.getLongitude(), latitude, longitude);
+  }
+
+  /** 약속 장소까지의 거리가 도착 인정 반경(회차 스냅샷) 안인지. 반경과 같은 거리는 안으로 본다. */
+  public boolean isWithinArrivalRadius(double distanceMeters) {
+    return distanceMeters <= arrivalRule.getArrivalRadiusM();
   }
 
   /** 회차가 시작했는지. 약속 시각 정각부터 시작이다. ("시작 전 회차" 조회 조건 {@code meeting_at > now} 와 맞물린다) */
