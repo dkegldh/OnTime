@@ -114,10 +114,13 @@ class OpenApiErrorResponseTest {
     String description = schema("ErrorCode").path("description").asString();
 
     // then
-    assertThat(description)
-        .contains("- `ARRIVE_TOO_FAR` (400): 약속 장소에서 너무 멀리 있어요.")
-        .contains("- `UNAUTHORIZED` (401): 로그인이 필요해요.")
-        .contains("- `CONCURRENT_UPDATE` (409): 다른 요청과 동시에 바뀌었어요. 다시 시도해 주세요.");
+    List<String> codeLines = description.lines().filter(l -> l.startsWith("- `")).toList();
+    assertThat(codeLines)
+        .hasSize(ErrorCode.values().length)
+        .contains(
+            "- `ARRIVE_TOO_FAR` (400): 약속 장소에서 너무 멀리 있어요.",
+            "- `UNAUTHORIZED` (401): 로그인이 필요해요.",
+            "- `CONCURRENT_UPDATE` (409): 다른 요청과 동시에 바뀌었어요. 다시 시도해 주세요.");
   }
 
   @Test
@@ -167,6 +170,24 @@ class OpenApiErrorResponseTest {
   }
 
   @Test
+  @DisplayName("default 에러 응답 설명에 401 도 같은 형식이라는 것과 이 형식이 아닌 예외(500, 405, 415, 404)가 적혀 있다")
+  void defaultErrorResponse_descriptionMentionsUnauthorizedAndExceptions() {
+    // when
+    String description =
+        apiDocs
+            .path("paths")
+            .path("/api/v1/meetings/{meetingId}/arrive")
+            .path("post")
+            .path("responses")
+            .path("default")
+            .path("description")
+            .asString();
+
+    // then
+    assertThat(description).contains("401 UNAUTHORIZED").contains("500", "405", "415", "404");
+  }
+
+  @Test
   @DisplayName("토큰 없이 API 를 부른 401 응답 본문은 명세의 ErrorResponse 형식과 같다")
   void unauthorizedResponse_matchesErrorResponseSchema() throws Exception {
     // given
@@ -181,5 +202,7 @@ class OpenApiErrorResponseTest {
     assertThat(result.getResponse().getStatus()).isEqualTo(401);
     assertThat(fieldNames(body)).isEqualTo(schemaFields);
     assertThat(body.path("code").asString()).isEqualTo("UNAUTHORIZED").isIn(codes);
+    assertThat(body.path("message").isString()).isTrue();
+    assertThat(body.path("message").asString()).isEqualTo("로그인이 필요해요.");
   }
 }
