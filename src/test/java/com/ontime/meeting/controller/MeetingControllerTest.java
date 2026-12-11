@@ -1133,7 +1133,7 @@ class MeetingControllerTest {
   }
 
   @Test
-  @DisplayName("반경 밖(201m)에서 도착하면 400 ARRIVE_TOO_FAR이고 참석 행은 그대로다")
+  @DisplayName("반경 밖(201m)에서 도착하면 400 ARRIVE_TOO_FAR이고 메시지에 거리(올림)와 반경이 있으며 참석 행은 그대로다")
   void arrive_outsideRadius_badRequestArriveTooFar() throws Exception {
     // given
     Long meetingId = meetingIdOf(groupId);
@@ -1143,7 +1143,7 @@ class MeetingControllerTest {
     arrive(ownerId, meetingId, LAT_201M, PLACE_LNG)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("ARRIVE_TOO_FAR"))
-        .andExpect(jsonPath("$.message").value("약속 장소에서 너무 멀리 있어요."));
+        .andExpect(jsonPath("$.message").value("약속 장소에서 210m 떨어져 있어요. 200m 안에서 눌러 주세요."));
     assertNotArrived(meetingId, ownerId);
   }
 
