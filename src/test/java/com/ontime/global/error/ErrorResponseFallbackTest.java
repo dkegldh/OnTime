@@ -28,7 +28,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
@@ -57,6 +59,17 @@ class ErrorResponseFallbackTest {
     @GetMapping("/api/v1/test/access-denied")
     String accessDenied() {
       throw new AccessDeniedException("거부");
+    }
+
+    @GetMapping("/api/v1/test/authentication")
+    String authentication() {
+      throw new BadCredentialsException("인증 실패");
+    }
+
+    /** 경로에 없는 변수를 받는 매핑 실수. Spring 은 500 상태의 MissingPathVariableException 을 던진다. */
+    @GetMapping("/api/v1/test/missing-path-variable")
+    String missingPathVariable(@PathVariable("id") Long id) {
+      return String.valueOf(id);
     }
 
     @GetMapping("/api/v1/test/unmapped-status")
@@ -112,8 +125,8 @@ class ErrorResponseFallbackTest {
   }
 
   @Test
-  @DisplayName("토큰이 있는데 없는 API 경로를 부르면 404 NOT_FOUND 형식으로 응답한다")
-  void unknownPath_withToken_notFoundErrorResponse() {
+  @DisplayName("토큰이 있는데 없는 API 경로를 부르면 404 NOT_FOUND 형식으로 응답하고 서버 오류 로그는 남기지 않는다")
+  void unknownPath_withToken_notFoundErrorResponse(CapturedOutput output) {
     // when
     ResponseEntity<String> response = request(HttpMethod.GET, "/api/v1/no-such-path");
 
@@ -121,6 +134,7 @@ class ErrorResponseFallbackTest {
     assertThat(response.getStatusCode().value()).isEqualTo(404);
     assertThat(body(response).path("code").asString()).isEqualTo("NOT_FOUND");
     assertThat(body(response).path("message").asString()).isEqualTo("요청한 주소를 찾을 수 없어요.");
+    assertThat(output.getOut()).doesNotContain("처리하지 못한 예외");
   }
 
   @Test
@@ -181,31 +195,61 @@ class ErrorResponseFallbackTest {
     assertThat(body(response).path("message").asString())
         .isEqualTo("일시적인 오류가 생겼어요. 잠시 후 다시 시도해 주세요.");
     assertThat(response.getBody()).doesNotContain("secret-db-host");
+    assertThat(output.getOut().lines())
+        .anyMatch(line -> line.contains("ERROR") && line.contains("처리하지 못한 예외"));
     assertThat(output.getOut())
-        .contains("처리하지 못한 예외")
-        .contains("IllegalStateException: " + INTERNAL_DETAIL);
+        .contains("IllegalStateException: " + INTERNAL_DETAIL)
+        .contains("at com.ontime.global.error.ErrorResponseFallbackTest$ThrowingController.unexpected");
   }
 
   @Test
-  @DisplayName("컨트롤러에서 난 AccessDeniedException 은 500 으로 바꾸지 않고 Spring Security 가 403 으로 처리한다")
-  void accessDenied_handledBySecurityAsForbidden() {
+  @DisplayName("컨트롤러에서 난 AccessDeniedException 은 500 으로 바꾸지 않고 Spring Security 가 403 으로 처리하고 서버 오류 로그는 남기지 않는다")
+  void accessDenied_handledBySecurityAsForbidden(CapturedOutput output) {
     // when
     ResponseEntity<String> response = request(HttpMethod.GET, "/api/v1/test/access-denied");
 
     // then
     assertThat(response.getStatusCode().value()).isEqualTo(403);
     assertThat(response.getBody()).doesNotContain("INTERNAL_SERVER_ERROR");
+    assertThat(output.getOut()).doesNotContain("처리하지 못한 예외");
   }
 
   @Test
-  @DisplayName("ErrorCode 로 바꾸지 않는 상태(418)의 Spring 예외는 500 으로 바꾸지 않고 그 상태 그대로 Spring 기본 처리에 맡긴다")
-  void unmappedFrameworkStatus_keepsOriginalStatus() {
+  @DisplayName("컨트롤러에서 난 AuthenticationException 은 500 으로 바꾸지 않고 Spring Security 가 401 UNAUTHORIZED 로 처리한다")
+  void authenticationException_handledBySecurityAsUnauthorized() {
+    // when
+    ResponseEntity<String> response = request(HttpMethod.GET, "/api/v1/test/authentication");
+
+    // then
+    assertThat(response.getStatusCode().value()).isEqualTo(401);
+    assertThat(body(response).path("code").asString()).isEqualTo("UNAUTHORIZED");
+  }
+
+  @Test
+  @DisplayName("5xx 상태의 Spring 예외(매핑 실수의 MissingPathVariableException)는 500 INTERNAL_SERVER_ERROR 형식이고 로그를 남긴다")
+  void frameworkServerError_internalServerErrorAndLogged(CapturedOutput output) {
+    // when
+    ResponseEntity<String> response =
+        request(HttpMethod.GET, "/api/v1/test/missing-path-variable");
+
+    // then
+    assertThat(response.getStatusCode().value()).isEqualTo(500);
+    assertThat(body(response).path("code").asString()).isEqualTo("INTERNAL_SERVER_ERROR");
+    assertThat(output.getOut())
+        .contains("처리하지 못한 예외")
+        .contains("MissingPathVariableException");
+  }
+
+  @Test
+  @DisplayName("ErrorCode 로 바꾸지 않는 상태(418)의 Spring 예외는 500 으로 바꾸지 않고 그 상태 그대로 Spring 기본 처리에 맡기고 서버 오류 로그는 남기지 않는다")
+  void unmappedFrameworkStatus_keepsOriginalStatus(CapturedOutput output) {
     // when
     ResponseEntity<String> response = request(HttpMethod.GET, "/api/v1/test/unmapped-status");
 
     // then
     assertThat(response.getStatusCode().value()).isEqualTo(418);
     assertThat(response.getBody()).doesNotContain("INTERNAL_SERVER_ERROR");
+    assertThat(output.getOut()).doesNotContain("처리하지 못한 예외");
   }
 
   @Test

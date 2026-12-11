@@ -1,19 +1,27 @@
 package com.ontime.global.error;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 /** 예외가 MVC 요청 처리 중에 던져졌을 때 GlobalExceptionHandler 가 실제로 잡아 응답을 만드는지 본다. */
+@ExtendWith(OutputCaptureExtension.class)
 class GlobalExceptionHandlerTest {
 
   @RestController
@@ -76,5 +84,29 @@ class GlobalExceptionHandlerTest {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
         .andExpect(jsonPath("$.message").value("rule: 규칙에 맞게 입력해 주세요."));
+  }
+
+  @Test
+  @DisplayName("클라이언트 연결이 끊겨 응답을 쓸 수 없는 예외는 같은 예외를 다시 던지고 서버 오류 로그를 남기지 않는다")
+  void handleUnexpected_asyncRequestNotUsable_rethrowsSameException(CapturedOutput output) {
+    // given
+    AsyncRequestNotUsableException disconnected = new AsyncRequestNotUsableException("연결 끊김");
+
+    // when & then
+    assertThatThrownBy(() -> new GlobalExceptionHandler().handleUnexpected(disconnected))
+        .isSameAs(disconnected);
+    assertThat(output.getOut()).doesNotContain("처리하지 못한 예외");
+  }
+
+  @Test
+  @DisplayName("AuthenticationException 은 같은 예외를 다시 던져 Spring Security 에 맡기고 서버 오류 로그를 남기지 않는다")
+  void handleUnexpected_authenticationException_rethrowsSameException(CapturedOutput output) {
+    // given
+    BadCredentialsException authentication = new BadCredentialsException("인증 실패");
+
+    // when & then
+    assertThatThrownBy(() -> new GlobalExceptionHandler().handleUnexpected(authentication))
+        .isSameAs(authentication);
+    assertThat(output.getOut()).doesNotContain("처리하지 못한 예외");
   }
 }
