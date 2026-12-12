@@ -341,6 +341,16 @@ erDiagram
 
   - 예외: `Accept` 에 JSON 이 없는 요청의 `406` 은 JSON 으로 쓸 수 없어 본문 없이 끝납니다. 컨트롤러에 닿기 전 필터에서 난 예외(인증 실패 `401` 제외)는 Spring 기본 에러 처리(`/error`)로 끝납니다.
   - Swagger 명세(`/v3/api-docs`)에는 `components.schemas` 에 `ErrorResponse` 와 `ErrorCode`(모든 에러 코드 enum, 설명에 코드별 HTTP 상태와 기본 메시지)가 있고, 모든 API 의 `default` 응답이 `ErrorResponse` 를 참조합니다. 인증 실패 `401` 도 같은 형식입니다. `default` 응답 설명에 위 공통 코드와 `406` 예외를 적었습니다. 엔드포인트별로 나올 수 있는 코드는 아래 API 별 "에러" 표를 봅니다.
+<a id="중복-요청-방지"></a>
+- **중복 요청 방지 (`Idempotency-Key`)**: 아래 표에 ★ 를 붙인 API 는 선택 헤더 `Idempotency-Key` 를 받습니다(UUID 권장). 같은 사용자가 같은 메서드·경로에 같은 키로 다시 보내면 다시 실행하지 않고 처음 성공한 응답(상태, 본문, `Location`)을 `Idempotent-Replayed: true` 헤더와 함께 돌려줍니다. 헤더가 없으면 매번 실행합니다.
+  - 적용 API: 그룹 생성, 출발, 도착, 납부 기록. (그룹 참여·빠지기·면제 등은 DB 제약이나 상태 검사로 중복이 이미 막힙니다)
+  - 키 형식은 1~64자 `[A-Za-z0-9_-]` 이고, 어기면 실행하지 않고 `400 IDEMPOTENCY_KEY_INVALID` 입니다. `@Idempotent` 가 아닌 API 는 헤더를 무시합니다.
+  - 성공(2xx) 응답만 24시간 보관합니다. 실패한 요청은 바뀐 것이 없으므로 같은 키로 다시 보내면 다시 실행합니다.
+  - 처음 요청이 끝나기 전에 같은 키가 오면 `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`, 같은 키로 메서드·경로·쿼리·본문이 다른 요청을 보내면 `422 IDEMPOTENCY_KEY_REUSED` 입니다.
+  - Redis 를 쓸 수 없거나 저장된 값을 읽을 수 없으면 헤더가 있는 요청은 실행하지 않고 `503 IDEMPOTENCY_UNAVAILABLE` 입니다(fail-closed).
+  - 헤더를 붙인 요청은 본문을 메모리에 올려 비교하므로 본문이 64KB(바이트)를 넘으면 실행하지 않고 `413 IDEMPOTENCY_BODY_TOO_LARGE` 입니다. 본문을 감싸는 것은 액세스 토큰으로 인증된 `/api/` 아래 POST 요청뿐이고, 그 밖의 요청은 헤더가 있어도 읽지 않습니다. 이 검사는 API 를 가리기 전에 하므로, `@Idempotent` 가 아닌 API 라도 인증된 POST 에 헤더를 붙여 64KB 를 넘게 보내면 413 입니다.
+  - 저장: Redis `idempotency:{사용자 id}:{메서드}:{경로}:{키}`. 처음 요청이 `SET NX` 로 "처리 중" 표시(TTL 60초)를 걸고, 끝나면 그 표시가 아직 자기 것일 때만(Lua 비교 후 변경) 결과로 바꾸거나 지웁니다.
+  - 알려진 한계: DB 커밋 뒤 결과를 Redis 에 저장하지 못하면(Redis 장애, 서버 종료) "처리 중" 표시가 60초 뒤 사라지고, 그 뒤 같은 키로 다시 보내면 다시 실행됩니다. 요청 하나가 60초를 넘게 걸려도 같습니다. 납부 기록은 이때 잔액 검사(잔액보다 많이 기록할 수 없음)만 남습니다. 반대로 실패한 요청 뒤 표시를 지우지 못하면(Redis 장애) 같은 키로 다시 보내도 최대 60초 동안 `409 IDEMPOTENCY_REQUEST_IN_PROGRESS` 입니다. DB 커밋 뒤 응답을 만들다 5xx 가 나면 성공으로 저장되지 않아 같은 키로 다시 실행될 수 있습니다.
 - 요청 값 검증에 실패하면 `400 VALIDATION_FAILED` 입니다. 어떤 규칙에 걸렸는지 알 수 있으면 `message` 가 `필드 이름: 안내 문구` 이고, 아니면 "입력값을 확인해 주세요." 입니다.
 
 ### 소셜 로그인
@@ -458,7 +468,7 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 
 | 메서드 | 경로 | 설명 | 성공 |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/meeting-groups` | 그룹 생성(일회성/정기), 요청자를 방장으로 등록 | `201` + `Location` |
+| `POST` | `/api/v1/meeting-groups` ★ | 그룹 생성(일회성/정기), 요청자를 방장으로 등록 | `201` + `Location` |
 | `GET` | `/api/v1/meeting-groups?cursor=&size=` | 내가 속한 그룹 목록 (id 내림차순) | `200` |
 | `GET` | `/api/v1/meeting-groups/{groupId}` | 그룹 상세 | `200` |
 | `PATCH` | `/api/v1/meeting-groups/{groupId}` | 그룹 수정: 이름, 장소, 유예/결석/반경, 벌금 규칙 (방장만, 보낸 필드만) | `200` |
@@ -588,6 +598,8 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 
 #### 에러
 
+★ API(Idempotency-Key 헤더를 붙인 요청)는 아래 코드에 더해 [중복 요청 방지](#중복-요청-방지) 단락의 `IDEMPOTENCY_*` 코드(400, 409, 413, 422, 503)도 나올 수 있습니다. 같은 409 라도 `code` 로 구분합니다.
+
 | 코드 | 상태 | 언제 |
 | --- | --- | --- |
 | `MEETING_TIME_IN_PAST` | 400 | 생성: 일회성은 약속 일시가 서버 시각 이전(같은 시각 포함), 정기는 시작일이 오늘(KST)보다 앞섬 |
@@ -667,8 +679,8 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/meeting-groups/{groupId}/meetings?cursor=&size=` | 그룹의 회차 목록 (id 오름차순), 내 참석 상태 포함 | `200` |
 | `GET` | `/api/v1/meetings/{meetingId}` | 회차 상세와 멤버별 참석 상태 | `200` |
-| `POST` | `/api/v1/meetings/{meetingId}/depart` | 출발 (내 상태 `READY → MOVING`) | `200` |
-| `POST` | `/api/v1/meetings/{meetingId}/arrive` | 도착 (내 상태 `→ ARRIVED / LATE_ARRIVED`) | `200` |
+| `POST` | `/api/v1/meetings/{meetingId}/depart` ★ | 출발 (내 상태 `READY → MOVING`) | `200` |
+| `POST` | `/api/v1/meetings/{meetingId}/arrive` ★ | 도착 (내 상태 `→ ARRIVED / LATE_ARRIVED`) | `200` |
 
 #### 목록 응답
 
@@ -763,6 +775,8 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 
 #### 에러
 
+★ API(Idempotency-Key 헤더를 붙인 요청)는 아래 코드에 더해 [중복 요청 방지](#중복-요청-방지) 단락의 `IDEMPOTENCY_*` 코드(400, 409, 413, 422, 503)도 나올 수 있습니다. 같은 409 라도 `code` 로 구분합니다.
+
 | 코드 | 상태 | 언제 |
 | --- | --- | --- |
 | `GROUP_NOT_FOUND` | 404 | 목록: 없거나 삭제된 그룹 |
@@ -843,7 +857,7 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | `GET` | `/api/v1/meeting-groups/{groupId}/fine-summary` | 사용자별 벌금 요약 | `200` |
 | `GET` | `/api/v1/meeting-groups/{groupId}/fine-ledger?cursor=&size=&userId=` | 원장 내역 (id 내림차순 = 최신순) | `200` |
 | `POST` | `/api/v1/meeting-groups/{groupId}/fine-ledger/{ledgerId}/waive` | CHARGE 전액 면제 (방장만) | `201` (추가된 원장 행) |
-| `POST` | `/api/v1/meeting-groups/{groupId}/fine-ledger/payments` | 납부 기록 (방장만) | `201` (추가된 원장 행) |
+| `POST` | `/api/v1/meeting-groups/{groupId}/fine-ledger/payments` ★ | 납부 기록 (방장만) | `201` (추가된 원장 행) |
 
 #### 요약 응답
 
@@ -902,6 +916,8 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 ```
 
 #### 에러
+
+★ API(Idempotency-Key 헤더를 붙인 요청)는 아래 코드에 더해 [중복 요청 방지](#중복-요청-방지) 단락의 `IDEMPOTENCY_*` 코드(400, 409, 413, 422, 503)도 나올 수 있습니다. 같은 409 라도 `code` 로 구분합니다.
 
 | 코드 | 상태 | 언제 |
 | --- | --- | --- |

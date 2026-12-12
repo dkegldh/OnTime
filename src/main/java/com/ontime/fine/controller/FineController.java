@@ -7,6 +7,7 @@ import com.ontime.fine.service.FineCommandService;
 import com.ontime.fine.service.FineQueryService;
 import com.ontime.global.auth.LoginUser;
 import com.ontime.global.common.CursorResponse;
+import com.ontime.global.idempotency.Idempotent;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -76,6 +77,7 @@ public class FineController {
       description =
           "멤버에게서 받은 돈을 기록합니다(실제 결제 아님). 1원부터 그 멤버의 현재 잔액까지 기록할 수 있습니다. 그룹을 나간 사용자도"
               + " 잔액이 남아 있으면 기록할 수 있습니다.")
+  @Idempotent
   @PostMapping("/fine-ledger/payments")
   @ResponseStatus(HttpStatus.CREATED)
   public FineLedgerItem recordPayment(

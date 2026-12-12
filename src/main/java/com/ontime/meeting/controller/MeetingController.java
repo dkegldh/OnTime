@@ -2,6 +2,7 @@ package com.ontime.meeting.controller;
 
 import com.ontime.global.auth.LoginUser;
 import com.ontime.global.common.CursorResponse;
+import com.ontime.global.idempotency.Idempotent;
 import com.ontime.meeting.dto.ArriveRequest;
 import com.ontime.meeting.dto.AttendanceResponse;
 import com.ontime.meeting.dto.MeetingDetailResponse;
@@ -54,6 +55,7 @@ public class MeetingController {
       description =
           "내 참석 상태를 READY → MOVING 으로 바꿉니다. 약속 3시간 전부터, 약속시간 + 유예 전까지 누를 수 있습니다."
               + " 출발 시각은 서버 시각입니다.")
+  @Idempotent
   @PostMapping("/meetings/{meetingId}/depart")
   public AttendanceResponse depart(
       @Parameter(hidden = true) @LoginUser Long userId, @PathVariable Long meetingId) {
@@ -65,6 +67,7 @@ public class MeetingController {
       description =
           "현재 위치가 약속 장소 반경 안이면 내 참석 상태를 ARRIVED(약속시간 + 유예 전) 또는 LATE_ARRIVED(그 이후)로"
               + " 바꿉니다. 약속 3시간 전부터, 결석 판정 시각 전까지 누를 수 있습니다. 도착 시각과 지각 판정은 서버 시각입니다.")
+  @Idempotent
   @PostMapping("/meetings/{meetingId}/arrive")
   public AttendanceResponse arrive(
       @Parameter(hidden = true) @LoginUser Long userId,

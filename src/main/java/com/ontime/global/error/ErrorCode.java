@@ -37,6 +37,16 @@ public enum ErrorCode {
   MEETING_TIME_IN_PAST(HttpStatus.BAD_REQUEST, "약속 시간은 지금 이후로 정해 주세요."),
   NO_MEETING_IN_PERIOD(HttpStatus.BAD_REQUEST, "기간 안에 고른 요일의 약속이 없어요. 기간이나 요일을 바꿔 주세요."),
   CONCURRENT_UPDATE(HttpStatus.CONFLICT, "다른 요청과 동시에 바뀌었어요. 다시 시도해 주세요."),
+  IDEMPOTENCY_KEY_INVALID(
+      HttpStatus.BAD_REQUEST, "Idempotency-Key 는 영문, 숫자, -, _ 로 1~64자여야 해요."),
+  IDEMPOTENCY_REQUEST_IN_PROGRESS(
+      HttpStatus.CONFLICT, "같은 요청을 처리하고 있어요. 잠시 후 다시 시도해 주세요."),
+  IDEMPOTENCY_KEY_REUSED(
+      HttpStatus.UNPROCESSABLE_CONTENT, "같은 Idempotency-Key 로 다른 요청을 보냈어요. 새 키로 보내 주세요."),
+  IDEMPOTENCY_BODY_TOO_LARGE(
+      HttpStatus.CONTENT_TOO_LARGE, "Idempotency-Key 를 붙인 요청의 본문은 64KB 를 넘을 수 없어요."),
+  IDEMPOTENCY_UNAVAILABLE(
+      HttpStatus.SERVICE_UNAVAILABLE, "지금은 요청을 처리할 수 없어요. 잠시 후 다시 시도해 주세요."),
   INVITE_CODE_EXPIRED(HttpStatus.BAD_REQUEST, "만료된 초대 코드예요. 새 코드를 받아 주세요."),
   OWNER_CANNOT_LEAVE(HttpStatus.CONFLICT, "방장은 그룹을 나갈 수 없어요. 그룹을 삭제해 주세요.");
 

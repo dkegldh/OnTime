@@ -7,6 +7,7 @@ import com.ontime.global.auth.oauth.NonPersistingAuthorizedClientRepository;
 import com.ontime.global.auth.oauth.OAuth2LoginFailureHandler;
 import com.ontime.global.auth.oauth.OAuth2LoginSuccessHandler;
 import com.ontime.global.auth.oauth.SocialOAuth2UserService;
+import com.ontime.global.idempotency.IdempotencyInterceptor;
 import java.time.Duration;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -75,7 +76,8 @@ public class SecurityConfig {
   /**
    * 프론트 주소에서 오는 요청만 허용한다. 리프레시 토큰 쿠키를 실으려면 프론트가 {@code credentials: 'include'} 로 요청하고 서버가
    * {@code allowCredentials} 를 켜야 한다(이때 허용 출처에 {@code *} 를 쓸 수 없음). 생성 API 의 {@code Location} 헤더를 프론트가
-   * 읽을 수 있게 노출한다.
+   * 읽을 수 있게 노출하고, 저장된 응답을 다시 준 것인지 알리는 {@code Idempotent-Replayed} 도
+   * 노출한다.
    */
   @Bean
   public CorsConfigurationSource corsConfigurationSource(
@@ -84,7 +86,7 @@ public class SecurityConfig {
     config.setAllowedOrigins(List.of(frontendUrl));
     config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
     config.setAllowedHeaders(List.of("*"));
-    config.setExposedHeaders(List.of(HttpHeaders.LOCATION));
+    config.setExposedHeaders(List.of(HttpHeaders.LOCATION, IdempotencyInterceptor.REPLAYED_HEADER));
     config.setAllowCredentials(true);
     config.setMaxAge(Duration.ofHours(1));
     UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
