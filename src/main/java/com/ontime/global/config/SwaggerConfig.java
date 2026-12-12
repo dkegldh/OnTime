@@ -3,6 +3,8 @@ package com.ontime.global.config;
 import com.ontime.global.auth.LoginUser;
 import com.ontime.global.error.ErrorCode;
 import com.ontime.global.error.ErrorResponse;
+import com.ontime.global.idempotency.Idempotent;
+import com.ontime.global.idempotency.IdempotencyInterceptor;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
@@ -13,6 +15,7 @@ import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.HeaderParameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
@@ -21,6 +24,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springdoc.core.customizers.OperationCustomizer;
 import org.springdoc.core.utils.SpringDocUtils;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -64,6 +68,24 @@ public class SwaggerConfig {
    * <p>엔드포인트별로 나올 수 있는 에러 코드는 문서화하지 않는다. {@code default} 하나가 성공 응답이 아닌 모든 상태 코드를 뜻한다.
    * 단, 클라이언트가 JSON 을 받지 않는 406 은 이 형식으로 쓸 수 없어 Spring 기본 처리로 끝난다. 응답 설명에 이 예외를 적는다.
    */
+  /** {@link Idempotent} API 에 선택 헤더 {@code Idempotency-Key} 를 문서화한다. */
+  @Bean
+  public OperationCustomizer idempotencyKeyHeaderCustomizer() {
+    return (operation, handlerMethod) -> {
+      if (handlerMethod.hasMethodAnnotation(Idempotent.class)) {
+        operation.addParametersItem(
+            new HeaderParameter()
+                .name(IdempotencyInterceptor.HEADER)
+                .required(false)
+                .description(
+                    "중복 실행 방지 키(UUID 권장). 같은 키로 다시 보내면 다시 실행하지 않고 처음 성공한 응답을 돌려주며,"
+                        + " 응답에 Idempotent-Replayed: true 가 붙어요. 성공한 응답은 24시간 보관해요.")
+                .schema(new StringSchema().pattern("^[A-Za-z0-9_-]{1,64}$")));
+      }
+      return operation;
+    };
+  }
+
   @Bean
   public OpenApiCustomizer errorResponseCustomizer() {
     return openApi -> {
