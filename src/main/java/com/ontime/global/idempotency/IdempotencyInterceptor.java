@@ -21,6 +21,7 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.util.ContentCachingResponseWrapper;
 import org.springframework.web.util.WebUtils;
+import tools.jackson.core.JacksonException;
 
 /**
  * {@link Idempotent} API 에 {@code Idempotency-Key} 헤더가 오면 같은 요청을 두 번 실행하지 않는다.
@@ -33,8 +34,8 @@ import org.springframework.web.util.WebUtils;
  *   <li>같은 키가 다시 오면: 요청(메서드·경로·쿼리·본문)이 다르면 {@code 422
  *       IDEMPOTENCY_KEY_REUSED}, 처리 중이면 {@code 409 IDEMPOTENCY_REQUEST_IN_PROGRESS}, 완료됐으면 저장된
  *       응답을 {@code Idempotent-Replayed: true} 와 함께 돌려준다.
- *   <li>Redis 를 쓸 수 없으면 실행하지 않고 {@code 503 IDEMPOTENCY_UNAVAILABLE} (fail-closed). 중복 실행을
- *       막겠다고 한 요청을 확인 없이 실행하지 않는다.
+ *   <li>Redis 를 쓸 수 없거나 저장된 값을 읽을 수 없으면 실행하지 않고 {@code 503 IDEMPOTENCY_UNAVAILABLE}
+ *       (fail-closed). 중복 실행을 막겠다고 한 요청을 확인 없이 실행하지 않는다.
  * </ul>
  *
  * <p>요청·응답 본문은 {@link IdempotencyFilter} 가 감싸 둔다.
@@ -65,10 +66,18 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
       throw new BusinessException(ErrorCode.IDEMPOTENCY_KEY_INVALID);
     }
     Long userId = currentUserId();
-    CachedBodyRequest cached = WebUtils.getNativeRequest(request, CachedBodyRequest.class);
-    if (userId == null || cached == null) {
-      // 인증이 없으면 @LoginUser 가 401 로 끝낸다. 본문을 감싸지 못했으면 키를 다룰 수 없으니 판정하지 않는다.
+    if (userId == null) {
+      // 인증이 없으면 @LoginUser 가 401 로 끝낸다.
       return true;
+    }
+    CachedBodyRequest cached = WebUtils.getNativeRequest(request, CachedBodyRequest.class);
+    if (cached == null) {
+      // 필터가 감싸지 않았다(설정 실수). 중복 확인 없이 실행하지 않는다.
+      log.error(
+          "Idempotency-Key 요청 본문이 감싸져 있지 않습니다: {} {}",
+          request.getMethod(),
+          request.getRequestURI());
+      throw new BusinessException(ErrorCode.IDEMPOTENCY_UNAVAILABLE);
     }
 
     String key =
@@ -78,7 +87,8 @@ public class IdempotencyInterceptor implements HandlerInterceptor {
     IdempotencyStore.Begin begin;
     try {
       begin = store.begin(key, requestHash);
-    } catch (DataAccessException e) {
+    } catch (DataAccessException | JacksonException e) {
+      // Redis 장애, 또는 저장된 값을 읽을 수 없음(깨진 값, 레코드 구조 변경)
       log.warn("Idempotency-Key 저장소를 쓸 수 없어 요청을 거절합니다", e);
       throw new BusinessException(ErrorCode.IDEMPOTENCY_UNAVAILABLE);
     }

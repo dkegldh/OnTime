@@ -19,9 +19,27 @@ class CachedBodyRequest extends HttpServletRequestWrapper {
 
   private final byte[] body;
 
-  CachedBodyRequest(HttpServletRequest request) throws IOException {
+  /**
+   * 본문을 {@code maxBytes} 까지만 읽는다. 넘으면 {@link BodyTooLargeException}. 헤더 하나로 서버가 큰 본문을 메모리에 올리지
+   * 않게 한다.
+   */
+  CachedBodyRequest(HttpServletRequest request, int maxBytes) throws IOException {
     super(request);
-    this.body = request.getInputStream().readAllBytes();
+    if (request.getContentLengthLong() > maxBytes) {
+      throw new BodyTooLargeException();
+    }
+    byte[] read = request.getInputStream().readNBytes(maxBytes + 1);
+    if (read.length > maxBytes) {
+      throw new BodyTooLargeException();
+    }
+    this.body = read;
+  }
+
+  /** 본문이 상한을 넘었다. */
+  static class BodyTooLargeException extends RuntimeException {
+    BodyTooLargeException() {
+      super(null, null, false, false);
+    }
   }
 
   byte[] getBody() {

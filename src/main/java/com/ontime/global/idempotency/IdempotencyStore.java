@@ -65,6 +65,7 @@ class IdempotencyStore {
    * 키가 없으면 처리 중 표시를 걸고 claim 을, 있으면 저장된 상태를 돌려준다.
    *
    * <p>{@code SET NX} 가 실패한 뒤 값을 읽는 사이에 키가 사라질 수 있다(TTL 만료, 실패한 요청의 삭제). 그때는 다시 걸어 본다.
+   * {@link #MAX_BEGIN_ATTEMPTS} 번 모두 그러면 처리 중으로 돌려준다.
    */
   Begin begin(String key, String requestHash) {
     String marker =
@@ -80,7 +81,8 @@ class IdempotencyStore {
         return new Begin(null, objectMapper.readValue(stored, IdempotencyRecord.class));
       }
     }
-    throw new IllegalStateException("Idempotency-Key 를 걸지도 읽지도 못했습니다: " + key);
+    // 걸 때마다 다른 요청이 먼저 걸고 곧바로 지운다. 같은 키를 다른 요청들이 쓰고 있는 것이므로 처리 중으로 본다.
+    return new Begin(null, IdempotencyRecord.inProgress(null, requestHash));
   }
 
   /** 성공한 응답을 저장한다. 처리 중 표시가 이미 바뀌었으면(TTL 만료 뒤 다른 요청이 건 경우) 저장하지 않는다. */

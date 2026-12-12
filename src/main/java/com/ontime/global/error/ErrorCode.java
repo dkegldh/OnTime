@@ -43,6 +43,8 @@ public enum ErrorCode {
       HttpStatus.CONFLICT, "같은 요청을 처리하고 있어요. 잠시 후 다시 시도해 주세요."),
   IDEMPOTENCY_KEY_REUSED(
       HttpStatus.UNPROCESSABLE_CONTENT, "같은 Idempotency-Key 로 다른 요청을 보냈어요. 새 키로 보내 주세요."),
+  IDEMPOTENCY_BODY_TOO_LARGE(
+      HttpStatus.CONTENT_TOO_LARGE, "Idempotency-Key 를 붙인 요청의 본문은 64KB 를 넘을 수 없어요."),
   IDEMPOTENCY_UNAVAILABLE(
       HttpStatus.SERVICE_UNAVAILABLE, "지금은 요청을 처리할 수 없어요. 잠시 후 다시 시도해 주세요."),
   INVITE_CODE_EXPIRED(HttpStatus.BAD_REQUEST, "만료된 초대 코드예요. 새 코드를 받아 주세요."),

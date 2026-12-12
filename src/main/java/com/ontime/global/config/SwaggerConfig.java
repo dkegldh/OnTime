@@ -58,16 +58,6 @@ public class SwaggerConfig {
         .addSecurityItem(new SecurityRequirement().addList(BEARER_SCHEME));
   }
 
-  /**
-   * 모든 에러 응답의 형식({@link ErrorResponse})을 명세에 넣는다.
-   *
-   * <p>{@code GlobalExceptionHandler} 와 {@code ApiAuthenticationEntryPoint} 는 {@code ErrorResponse} 를
-   * 직접 써서 springdoc 이 이 형식을 찾지 못한다. 그래서 스키마를 등록하고, 모든 operation 에 {@code default} 응답으로
-   * 붙여 프론트엔드가 생성한 타입에서 에러 응답과 {@code code} 값 목록을 쓸 수 있게 한다.
-   *
-   * <p>엔드포인트별로 나올 수 있는 에러 코드는 문서화하지 않는다. {@code default} 하나가 성공 응답이 아닌 모든 상태 코드를 뜻한다.
-   * 단, 클라이언트가 JSON 을 받지 않는 406 은 이 형식으로 쓸 수 없어 Spring 기본 처리로 끝난다. 응답 설명에 이 예외를 적는다.
-   */
   /** {@link Idempotent} API 에 선택 헤더 {@code Idempotency-Key} 를 문서화한다. */
   @Bean
   public OperationCustomizer idempotencyKeyHeaderCustomizer() {
@@ -86,6 +76,16 @@ public class SwaggerConfig {
     };
   }
 
+  /**
+   * 모든 에러 응답의 형식({@link ErrorResponse})을 명세에 넣는다.
+   *
+   * <p>{@code GlobalExceptionHandler} 와 {@code ApiAuthenticationEntryPoint} 는 {@code ErrorResponse} 를
+   * 직접 써서 springdoc 이 이 형식을 찾지 못한다. 그래서 스키마를 등록하고, 모든 operation 에 {@code default} 응답으로
+   * 붙여 프론트엔드가 생성한 타입에서 에러 응답과 {@code code} 값 목록을 쓸 수 있게 한다.
+   *
+   * <p>엔드포인트별로 나올 수 있는 에러 코드는 문서화하지 않는다. {@code default} 하나가 성공 응답이 아닌 모든 상태 코드를 뜻한다.
+   * 단, 클라이언트가 JSON 을 받지 않는 406 은 이 형식으로 쓸 수 없어 Spring 기본 처리로 끝난다. 응답 설명에 이 예외를 적는다.
+   */
   @Bean
   public OpenApiCustomizer errorResponseCustomizer() {
     return openApi -> {
