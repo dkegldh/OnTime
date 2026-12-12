@@ -30,7 +30,7 @@ class IdempotencyStoreTest {
   }
 
   @Test
-  @DisplayName("처음 건 요청은 claim 을 받고, 처리 중 표시는 60초 이하의 TTL 을 가진다")
+  @DisplayName("처음 건 요청은 claim 을 받고, 처리 중 표시는 60초 TTL 을 가진다 (55초 초과, 60초 이하)")
   void begin_firstRequest_claimsWithShortTtl() {
     // when
     IdempotencyStore.Begin begin = store.begin(KEY, HASH);
@@ -38,9 +38,10 @@ class IdempotencyStoreTest {
     // then
     assertThat(begin.claim()).isNotNull();
     assertThat(begin.existing()).isNull();
-    assertThat(redis.getExpire(KEY, TimeUnit.SECONDS))
-        .isPositive()
-        .isLessThanOrEqualTo(Duration.ofSeconds(60).toSeconds());
+    // 초 단위로 읽으면 내림되어 바로 59 가 나오므로 밀리초로 본다
+    assertThat(redis.getExpire(KEY, TimeUnit.MILLISECONDS))
+        .isGreaterThan(Duration.ofSeconds(55).toMillis())
+        .isLessThanOrEqualTo(Duration.ofSeconds(60).toMillis());
   }
 
   @Test

@@ -113,6 +113,24 @@ class IdempotencyInterceptorTest {
   }
 
   @Test
+  @DisplayName("3xx 는 성공(2xx)이 아니라 저장하지 않고 처리 중 표시를 지운다")
+  void afterCompletion_status300_releases() throws Exception {
+    // given
+    IdempotencyStore.Claim claim = new IdempotencyStore.Claim(STORE_KEY, "marker");
+    CachedBodyRequest request = claimedRequest(claim);
+    ContentCachingResponseWrapper response =
+        new ContentCachingResponseWrapper(new MockHttpServletResponse());
+    response.setStatus(300);
+
+    // when
+    interceptor.afterCompletion(request, response, handler, null);
+
+    // then
+    verify(store).release(claim);
+    verify(store, never()).complete(any(), anyInt(), any(), any(), any());
+  }
+
+  @Test
   @DisplayName("실패 응답(4xx)이면 저장하지 않고 처리 중 표시를 지운다")
   void afterCompletion_clientError_releases() throws Exception {
     // given
