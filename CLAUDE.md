@@ -63,6 +63,7 @@ com.ontime
 │   ├── config     # Security, JPA, Redis, Clock, Swagger 설정
 │   ├── auth       # JWT, OAuth2 성공 핸들러, 인증 필터
 │   ├── error      # ErrorCode, BusinessException, GlobalExceptionHandler
+│   ├── idempotency # Idempotency-Key 필터·인터셉터·Redis 저장소, @Idempotent
 │   └── common     # BaseTimeEntity, HealthController
 ├── user           # User, SocialAccount
 ├── group          # MeetingGroup, GroupMember, 초대 코드
