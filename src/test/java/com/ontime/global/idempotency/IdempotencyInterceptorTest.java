@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
@@ -21,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -61,7 +64,7 @@ class IdempotencyInterceptorTest {
     MockHttpServletRequest raw = new MockHttpServletRequest("POST", "/api/v1/meeting-groups");
     raw.addHeader(IdempotencyInterceptor.HEADER, KEY);
     raw.setContent("{\"name\":\"토요일 모임\"}".getBytes(StandardCharsets.UTF_8));
-    return new CachedBodyRequest(raw);
+    return new CachedBodyRequest(raw, IdempotencyFilter.MAX_BODY_BYTES);
   }
 
   /** 처리 중 표시를 건 요청을 만든다. */
@@ -176,5 +179,96 @@ class IdempotencyInterceptorTest {
     // then
     verify(store, never()).complete(any(), anyInt(), any(), any(), any());
     verify(store, never()).release(any());
+  }
+
+  @Test
+  @DisplayName("200 응답도 성공이라 저장한다 (출발·도착은 200 을 돌려준다)")
+  void afterCompletion_status200_completes() throws Exception {
+    // given
+    IdempotencyStore.Claim claim = new IdempotencyStore.Claim(STORE_KEY, "marker");
+    CachedBodyRequest request = claimedRequest(claim);
+    ContentCachingResponseWrapper response =
+        new ContentCachingResponseWrapper(new MockHttpServletResponse());
+    response.setStatus(200);
+    response.setContentType("application/json");
+    response.getOutputStream().write("{\"status\":\"MOVING\"}".getBytes(StandardCharsets.UTF_8));
+
+    // when
+    interceptor.afterCompletion(request, response, handler, null);
+
+    // then
+    verify(store).complete(claim, 200, "application/json", null, "{\"status\":\"MOVING\"}");
+  }
+
+  @Test
+  @DisplayName("성공 응답의 Location 헤더도 저장한다")
+  void afterCompletion_successWithLocation_storesLocation() throws Exception {
+    // given
+    IdempotencyStore.Claim claim = new IdempotencyStore.Claim(STORE_KEY, "marker");
+    CachedBodyRequest request = claimedRequest(claim);
+    ContentCachingResponseWrapper response =
+        new ContentCachingResponseWrapper(new MockHttpServletResponse());
+    response.setStatus(201);
+    response.setHeader(HttpHeaders.LOCATION, "/api/v1/meeting-groups/1");
+
+    // when
+    interceptor.afterCompletion(request, response, handler, null);
+
+    // then
+    verify(store).complete(claim, 201, null, "/api/v1/meeting-groups/1", "");
+  }
+
+  @Test
+  @DisplayName("쿼리 문자열만 다른 요청은 요청 해시가 다르다")
+  void preHandle_differentQuery_differentRequestHash() throws Exception {
+    // given
+    given(store.begin(anyString(), anyString()))
+        .willReturn(new IdempotencyStore.Begin(new IdempotencyStore.Claim(STORE_KEY, "m"), null));
+    CachedBodyRequest first = request();
+    ((MockHttpServletRequest) first.getRequest()).setQueryString("a=1");
+    CachedBodyRequest second = request();
+    ((MockHttpServletRequest) second.getRequest()).setQueryString("a=2");
+
+    // when
+    interceptor.preHandle(first, new MockHttpServletResponse(), handler);
+    interceptor.preHandle(second, new MockHttpServletResponse(), handler);
+
+    // then
+    ArgumentCaptor<String> hashes = ArgumentCaptor.forClass(String.class);
+    verify(store, times(2)).begin(eq(STORE_KEY), hashes.capture());
+    assertThat(hashes.getAllValues().get(0)).isNotEqualTo(hashes.getAllValues().get(1));
+  }
+
+  @Test
+  @DisplayName("처리 중인 키에 본문이 다른 요청이 오면 409 가 아니라 422 IDEMPOTENCY_KEY_REUSED 다")
+  void preHandle_inProgressWithDifferentHash_keyReused() throws Exception {
+    // given
+    given(store.begin(eq(STORE_KEY), anyString()))
+        .willReturn(
+            new IdempotencyStore.Begin(null, IdempotencyRecord.inProgress("다른 요청", "다른 해시")));
+    CachedBodyRequest request = request();
+    MockHttpServletResponse response = new MockHttpServletResponse();
+
+    // when & then
+    assertThatThrownBy(() -> interceptor.preHandle(request, response, handler))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+  }
+
+  @Test
+  @DisplayName("필터가 본문을 감싸지 않았으면(설정 실수) 확인 없이 실행하지 않고 503 IDEMPOTENCY_UNAVAILABLE 이다")
+  void preHandle_bodyNotWrapped_rejectsWithUnavailable() {
+    // given
+    MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/meeting-groups");
+    request.addHeader(IdempotencyInterceptor.HEADER, KEY);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+
+    // when & then
+    assertThatThrownBy(() -> interceptor.preHandle(request, response, handler))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.IDEMPOTENCY_UNAVAILABLE);
+    verify(store, never()).begin(anyString(), anyString());
   }
 }
