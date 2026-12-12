@@ -18,6 +18,7 @@ import com.ontime.global.auth.token.RefreshTokenCookies;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import jakarta.servlet.http.Cookie;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -271,17 +272,21 @@ class AuthControllerTest {
   }
 
   @Test
-  @DisplayName("프론트 출처의 실제 요청 응답은 Location 헤더를 프론트가 읽을 수 있게 노출한다")
-  void corsResponse_fromFrontend_exposesLocation() throws Exception {
-    // when
+  @DisplayName("프론트 출처의 실제 요청 응답은 Location, Idempotent-Replayed 헤더를 프론트가 읽을 수 있게 노출한다")
+  void corsResponse_fromFrontend_exposesLocationAndIdempotentReplayed() throws Exception {
+    // when: 노출 헤더는 한 헤더 안에 쉼표로 이어 온다 ("Location, Idempotent-Replayed")
     List<String> exposed =
         mockMvc
             .perform(get("/api/v1/health").header(HttpHeaders.ORIGIN, FRONTEND))
             .andReturn()
             .getResponse()
-            .getHeaders(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS);
+            .getHeaders(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS)
+            .stream()
+            .flatMap(value -> Arrays.stream(value.split(",")))
+            .map(String::trim)
+            .toList();
 
     // then
-    assertThat(exposed).contains(HttpHeaders.LOCATION);
+    assertThat(exposed).contains(HttpHeaders.LOCATION, "Idempotent-Replayed");
   }
 }
