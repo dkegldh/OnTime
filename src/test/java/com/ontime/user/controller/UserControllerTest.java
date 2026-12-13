@@ -316,6 +316,18 @@ class UserControllerTest {
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
+  @ParameterizedTest(name = "[{index}] {0}")
+  @ValueSource(strings = {"{\"nickname\":", "{\"nickname\":[\"지각대장\"]}", "{\"nickname\":{}}"})
+  @DisplayName("본문을 읽을 수 없으면(JSON 형식 오류, 배열·객체 값) 사유별 문구가 아니라 공통 문구로 400 이며 닉네임은 그대로다")
+  void changeNickname_unreadableBody_commonMessageAndUnchanged(String json) throws Exception {
+    // when
+    ResultActions result = changeNicknameRaw(userId, json);
+
+    // then
+    expectValidationFailed(result, "입력값을 확인해 주세요.");
+    assertThat(storedNickname()).isEqualTo(ORIGINAL);
+  }
+
   @Test
   @DisplayName("토큰 없이 바꾸려 하면 401 이며 닉네임은 그대로다")
   void changeNickname_noToken_unauthorizedAndUnchanged() throws Exception {
