@@ -53,6 +53,10 @@ class ResponseSchemaCustomizerTest {
     OtherPlain otherPlain() {
       return null;
     }
+
+    Plain[] plainArray() {
+      return null;
+    }
   }
 
   private final ResponseSchemaCustomizer customizer = new ResponseSchemaCustomizer();
@@ -195,6 +199,50 @@ class ResponseSchemaCustomizerTest {
 
     // when & then
     assertThatThrownBy(() -> customizer.customise(openApi))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Plain");
+  }
+
+  @Test
+  @DisplayName("요청 본문 record 의 필드로 응답 스키마가 들어 있어도 실패한다 (최상위 본문만 보지 않는다)")
+  void customise_responseSchemaNestedInRequestBody_throwsIllegalState() throws Exception {
+    // given
+    customizer.customize(operationReturning(ref("Plain")), handler("plain"));
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    schemas.put(
+        "Plain", object(Map.of("name", singleType("string"), "memo", singleType("string"))));
+    schemas.put("Wrapper", object(Map.of("items", new ArraySchema().items(ref("Plain")))));
+    OpenAPI openApi = openApi(schemas);
+    openApi.paths(
+        new Paths()
+            .addPathItem(
+                "/wrapper",
+                new PathItem()
+                    .post(
+                        new Operation()
+                            .requestBody(
+                                new RequestBody()
+                                    .content(
+                                        new Content()
+                                            .addMediaType(
+                                                "application/json",
+                                                new MediaType().schema(ref("Wrapper"))))))));
+
+    // when & then
+    assertThatThrownBy(() -> customizer.customise(openApi))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Plain");
+  }
+
+  @Test
+  @DisplayName("배열 응답인데 반환 타입이 Collection 이 아니면(X[]) 항목 타입을 몰라 실패한다")
+  void customize_arrayBodyWithNonCollectionReturn_throwsIllegalState() throws Exception {
+    // given
+    Operation operation = operationReturning(new ArraySchema().items(ref("Plain")));
+    HandlerMethod handler = handler("plainArray");
+
+    // when & then
+    assertThatThrownBy(() -> customizer.customize(operation, handler))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Plain");
   }

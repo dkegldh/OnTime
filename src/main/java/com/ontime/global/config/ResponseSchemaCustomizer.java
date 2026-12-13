@@ -35,10 +35,12 @@ import org.springframework.web.method.HandlerMethod;
  *       필수 여부가 정해지므로 건드리지 않는다.
  *   <li>스키마 이름과 Java 타입은 operation 단위로 짝을 지어 둔다(이름 규칙을 추측하지 않음). 그 뒤 스키마의 {@code $ref} 와
  *       record 필드 타입을 나란히 따라간다.
- *   <li>지원하지 않는 모양은 조용히 넘기지 않고 명세 생성을 실패시킨다: 한 스키마 이름이 여러 타입을 가리킴, 요청 본문과 같은
- *       스키마를 씀, null 가능한 {@code $ref} 필드.
- *   <li>{@code GroupedOpenApi} 를 쓰지 않는 전제다. 그룹을 나누면 그룹 명세에는 {@code OpenApiCustomizer} 가 적용되지
- *       않으므로 {@code GlobalOpenApiCustomizer} 로 바꿔야 한다.
+ *   <li>지원하지 않는 모양은 조용히 넘기지 않고 명세 생성을 실패시킨다: 한 스키마 이름이 여러 타입을 가리킴, 요청 본문에서
+ *       닿는 스키마(본문, 배열 항목, 그 안의 필드)를 응답에도 씀, 항목 타입을 알 수 없는 배열 응답, null 가능한 {@code $ref}
+ *       필드.
+ *   <li>{@code GroupedOpenApi} 를 쓰지 않는 전제다. 그룹을 나누면 그룹 명세에는 이 두 customizer 가 적용되지 않으므로
+ *       {@code GlobalOperationCustomizer}·{@code GlobalOpenApiCustomizer} 로 바꾸고, 그룹마다 이름이 겹칠 수 있으니
+ *       {@code roots} 도 그룹별로 나눠야 한다.
  * </ul>
  */
 @Component
@@ -76,6 +78,11 @@ public class ResponseSchemaCustomizer implements OperationCustomizer, OpenApiCus
     if (name == null && schema != null && schema.getItems() != null) {
       name = refName(schema.getItems());
       type = body.asCollection().getGeneric(0);
+      if (name != null && type.resolve() == null) {
+        // X[] 이거나 명세만 배열로 선언한 경우. 항목 타입을 모르면 표시할 수 없다.
+        throw new IllegalStateException(
+            "배열 응답 " + name + " 의 항목 타입을 알 수 없습니다(Collection 이 아님): " + body);
+      }
     }
     if (name == null) {
       return;
@@ -105,27 +112,45 @@ public class ResponseSchemaCustomizer implements OperationCustomizer, OpenApiCus
     Set<String> visited = new HashSet<>();
     roots.forEach((name, type) -> apply(schemas, name, type, visited));
     Set<String> shared = new TreeSet<>(visited);
-    shared.retainAll(requestBodySchemaNames(openApi));
+    shared.retainAll(requestSchemaNames(openApi));
     if (!shared.isEmpty()) {
       // 요청 본문에도 쓰는 record 를 모두 required 로 바꾸면 선택 입력이 필수로 보인다. 요청과 응답 DTO 를 나눠 쓴다.
       throw new IllegalStateException("요청과 응답에 같은 스키마를 쓰고 있습니다: " + shared);
     }
   }
 
-  private static Set<String> requestBodySchemaNames(OpenAPI openApi) {
+  /** 요청 본문에서 닿는 스키마 전부: 본문의 {@code $ref}, 배열 항목, 그 안의 필드로 이어지는 스키마. */
+  private static Set<String> requestSchemaNames(OpenAPI openApi) {
     Set<String> names = new HashSet<>();
     if (openApi.getPaths() == null) {
       return names;
     }
+    Map<String, Schema> schemas = openApi.getComponents().getSchemas();
     openApi.getPaths().values().stream()
         .flatMap(pathItem -> pathItem.readOperations().stream())
         .filter(operation -> operation.getRequestBody() != null)
         .filter(operation -> operation.getRequestBody().getContent() != null)
         .flatMap(operation -> operation.getRequestBody().getContent().values().stream())
-        .map(mediaType -> refName(mediaType.getSchema()))
-        .filter(name -> name != null)
-        .forEach(names::add);
+        .forEach(mediaType -> collectRefs(mediaType.getSchema(), schemas, names));
     return names;
+  }
+
+  private static void collectRefs(
+      Schema<?> schema, Map<String, Schema> schemas, Set<String> names) {
+    if (schema == null) {
+      return;
+    }
+    String name = refName(schema);
+    if (name != null) {
+      if (names.add(name)) {
+        collectRefs(schemas.get(name), schemas, names);
+      }
+      return;
+    }
+    collectRefs(schema.getItems(), schemas, names);
+    if (schema.getProperties() != null) {
+      schema.getProperties().values().forEach(property -> collectRefs(property, schemas, names));
+    }
   }
 
   private void apply(
