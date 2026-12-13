@@ -12,7 +12,13 @@ import java.time.LocalTime;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
-/** 그룹 상세. 생성, 수정 응답도 같은 형식이다. {@code endDate}, {@code daysOfWeek} 는 일회성이면 null이다. */
+/**
+ * 그룹 상세. 생성, 수정 응답도 같은 형식이다.
+ *
+ * @param endDate 정기 모임의 종료일. 일회성이면 null
+ * @param daysOfWeek 정기 모임의 요일. 일회성이면 null
+ * @param penaltyText 벌칙 문구. MONEY 그룹이면 null
+ */
 public record MeetingGroupResponse(
     Long id,
     String name,

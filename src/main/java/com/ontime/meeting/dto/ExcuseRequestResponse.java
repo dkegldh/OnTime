@@ -11,6 +11,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * 빠지기 신청. {@code status} 는 저장 상태와 서버 시각으로 계산한 상태다(마감이 지난 PENDING은 EXPIRED).
  *
+ * @param profileImageUrl 프로필 이미지. 없으면 null
+ * @param reason 사유. 비워서 신청했으면 null
  * @param deadlineAt 빠지기 마감 시각(약속 24시간 전). 이 시각 정각부터 승인·거절·취소할 수 없다.
  * @param decidedAt 승인·거절·취소한 시각. 처리되지 않았으면 null
  */
