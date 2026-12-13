@@ -22,6 +22,15 @@ public class User extends BaseTimeEntity {
   public static final int NICKNAME_MAX_LENGTH = 20;
   public static final int PROFILE_IMAGE_URL_MAX_LENGTH = 255;
 
+  // 닉네임 변경 거절 문구. 프론트가 그대로 보여주므로 필드 이름 접두어 없이 고칠 것만 말한다.
+
+  public static final String NICKNAME_REQUIRED_MESSAGE = "닉네임을 입력해 주세요.";
+
+  public static final String NICKNAME_TOO_LONG_MESSAGE =
+      "닉네임은 " + NICKNAME_MAX_LENGTH + "자까지 쓸 수 있어요.";
+
+  public static final String NICKNAME_UNSTORABLE_MESSAGE = "닉네임에 쓸 수 없는 문자가 있어요.";
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
@@ -56,20 +65,38 @@ public class User extends BaseTimeEntity {
    *   <li>길이는 DB {@code VARCHAR(n)} 처럼 코드 포인트로 센다(이모지 1개 = 1자).
    *   <li>저장할 수 없는 문자(제어 문자, 짝 없는 서로게이트)가 있거나, 보이지 않는 문자로만 되어 있으면 거절한다. 판정 기준은
    *       {@link NicknameCharacters} (소셜 첫 가입의 초깃값과 같음).
+   *   <li>거절 문구는 사유별로 다르다. 여러 사유에 걸리면 앞의 것 하나만 알린다.
+   *       <ol>
+   *         <li>앞뒤를 지운 뒤 비었음(공백·보이지 않는 문자뿐인 값 포함): {@link #NICKNAME_REQUIRED_MESSAGE}
+   *         <li>저장할 수 없는 문자: {@link #NICKNAME_UNSTORABLE_MESSAGE}
+   *         <li>남은 것이 보이지 않는 문자뿐(지우지 않는 태그 문자, 숫자 앞 기호): {@link
+   *             #NICKNAME_REQUIRED_MESSAGE}
+   *         <li>길이 초과: {@link #NICKNAME_TOO_LONG_MESSAGE}
+   *       </ol>
+   *       저장할 수 없는 문자를 길이보다 먼저 알려야 길이만 줄여 다시 거절당하지 않는다.
    * </ul>
    */
   public void changeNickname(String nickname) {
     if (nickname == null) {
-      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+      throw nicknameRejected(NICKNAME_REQUIRED_MESSAGE);
     }
     String stripped = NicknameCharacters.stripInvisible(nickname);
-    int length = stripped.codePointCount(0, stripped.length());
-    if (length == 0
-        || length > NICKNAME_MAX_LENGTH
-        || NicknameCharacters.containsUnstorable(stripped)
-        || NicknameCharacters.isBlankOrInvisible(stripped)) {
-      throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+    if (stripped.isEmpty()) {
+      throw nicknameRejected(NICKNAME_REQUIRED_MESSAGE);
+    }
+    if (NicknameCharacters.containsUnstorable(stripped)) {
+      throw nicknameRejected(NICKNAME_UNSTORABLE_MESSAGE);
+    }
+    if (NicknameCharacters.isBlankOrInvisible(stripped)) {
+      throw nicknameRejected(NICKNAME_REQUIRED_MESSAGE);
+    }
+    if (stripped.codePointCount(0, stripped.length()) > NICKNAME_MAX_LENGTH) {
+      throw nicknameRejected(NICKNAME_TOO_LONG_MESSAGE);
     }
     this.nickname = stripped;
+  }
+
+  private static BusinessException nicknameRejected(String message) {
+    return new BusinessException(ErrorCode.VALIDATION_FAILED, message);
   }
 }

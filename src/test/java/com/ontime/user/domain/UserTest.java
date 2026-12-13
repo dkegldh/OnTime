@@ -28,9 +28,11 @@ class UserTest {
     return User.create(ORIGINAL);
   }
 
-  private static void assertRejectedAndUnchanged(User user, String nickname) {
+  /** 거절 사유별 문구까지 확인한다. 에러 코드는 사유와 상관없이 {@code VALIDATION_FAILED}. */
+  private static void assertRejectedAndUnchanged(User user, String nickname, String message) {
     assertThatThrownBy(() -> user.changeNickname(nickname))
         .isInstanceOf(BusinessException.class)
+        .hasMessage(message)
         .extracting("errorCode")
         .isEqualTo(ErrorCode.VALIDATION_FAILED);
     assertThat(user.getNickname()).isEqualTo(ORIGINAL);
@@ -78,7 +80,7 @@ class UserTest {
   @Test
   @DisplayName("21자는 자르지 않고 거절하며 닉네임은 그대로다")
   void changeNickname_twentyOneChars_rejectedNotTruncated() {
-    assertRejectedAndUnchanged(user(), HANGUL_20 + "사");
+    assertRejectedAndUnchanged(user(), HANGUL_20 + "사", User.NICKNAME_TOO_LONG_MESSAGE);
   }
 
   @Test
@@ -97,7 +99,7 @@ class UserTest {
   @Test
   @DisplayName("이모지 21개는 거절한다")
   void changeNickname_twentyOneEmojis_rejected() {
-    assertRejectedAndUnchanged(user(), EMOJI_20 + "😀");
+    assertRejectedAndUnchanged(user(), EMOJI_20 + "😀", User.NICKNAME_TOO_LONG_MESSAGE);
   }
 
   @Test
@@ -131,7 +133,7 @@ class UserTest {
   @ValueSource(strings = {"", "   ", "\t\n", "　"})
   @DisplayName("null, 빈 값, 공백뿐(전각 공백 포함)이면 거절하며 닉네임은 그대로다")
   void changeNickname_blank_rejected(String nickname) {
-    assertRejectedAndUnchanged(user(), nickname);
+    assertRejectedAndUnchanged(user(), nickname, User.NICKNAME_REQUIRED_MESSAGE);
   }
 
   @ParameterizedTest(name = "[{index}]")
@@ -139,14 +141,14 @@ class UserTest {
       strings = {"a\u0000b", "지각\n대장", "지각\u0007대장", "지각\u007F대장", "지각\u0085대장"})
   @DisplayName("가운데에 제어 문자(NUL, 줄바꿈, 벨, DEL, C1)가 있으면 거절하며 닉네임은 그대로다")
   void changeNickname_controlCharacter_rejected(String nickname) {
-    assertRejectedAndUnchanged(user(), nickname);
+    assertRejectedAndUnchanged(user(), nickname, User.NICKNAME_UNSTORABLE_MESSAGE);
   }
 
   @ParameterizedTest(name = "[{index}]")
   @ValueSource(strings = {"\u00A0", "\u200B", "\u3164\u3164", "\uFFA0", "\u115F\u1160", "\u200B\u00A0\u3164"})
   @DisplayName("보이지 않는 문자(NBSP, 폭 없는 공백, 한글 채움 문자)로만 되어 있으면 공백뿐으로 보고 거절한다")
   void changeNickname_invisibleOnly_rejected(String nickname) {
-    assertRejectedAndUnchanged(user(), nickname);
+    assertRejectedAndUnchanged(user(), nickname, User.NICKNAME_REQUIRED_MESSAGE);
   }
 
   @Test
@@ -166,7 +168,7 @@ class UserTest {
   @ValueSource(strings = {"지각\uD800대장", "지각\uDC00", "\uD83D"})
   @DisplayName("짝이 맞지 않는 서로게이트가 있으면 거절하며 닉네임은 그대로다")
   void changeNickname_loneSurrogate_rejected(String nickname) {
-    assertRejectedAndUnchanged(user(), nickname);
+    assertRejectedAndUnchanged(user(), nickname, User.NICKNAME_UNSTORABLE_MESSAGE);
   }
 
   // ---- 앞뒤의 보이지 않는 문자 (#50) ----
@@ -222,7 +224,8 @@ class UserTest {
   @Test
   @DisplayName("앞뒤의 보이지 않는 문자를 빼고 21자면 거절하며 닉네임은 그대로다")
   void changeNickname_twentyOneCharsWithSurroundingInvisible_rejected() {
-    assertRejectedAndUnchanged(user(), "\u00A0" + HANGUL_20 + "사\uFEFF");
+    assertRejectedAndUnchanged(
+        user(), "\u00A0" + HANGUL_20 + "사\uFEFF", User.NICKNAME_TOO_LONG_MESSAGE);
   }
 
   @Test
@@ -242,7 +245,7 @@ class UserTest {
   @DisplayName("태그 문자로만 되어 있으면 (지우지 않고 남지만) 보이지 않는 문자뿐이라 거절하며 닉네임은 그대로다")
   void changeNickname_tagCharactersOnly_rejected() {
     // U+E0067 U+E0062
-    assertRejectedAndUnchanged(user(), "\uDB40\uDC67\uDB40\uDC62");
+    assertRejectedAndUnchanged(user(), "\uDB40\uDC67\uDB40\uDC62", User.NICKNAME_REQUIRED_MESSAGE);
   }
 
   @Test
@@ -292,5 +295,55 @@ class UserTest {
 
     // then
     assertThat(user.getNickname()).isEqualTo("\uDB40\uDC67가");
+  }
+
+  // ---- 거절 문구 ----
+
+  @Test
+  @DisplayName("거절 문구는 이슈에서 정한 문장 그대로다 (필드 이름 접두어 없음)")
+  void nicknameMessages_exactSentences() {
+    assertThat(User.NICKNAME_REQUIRED_MESSAGE).isEqualTo("닉네임을 입력해 주세요.");
+    assertThat(User.NICKNAME_TOO_LONG_MESSAGE).isEqualTo("닉네임은 20자까지 쓸 수 있어요.");
+    assertThat(User.NICKNAME_UNSTORABLE_MESSAGE).isEqualTo("닉네임에 쓸 수 없는 문자가 있어요.");
+  }
+
+  @Test
+  @DisplayName("21자이면서 제어 문자가 있으면 길이가 아니라 쓸 수 없는 문자로 거절한다 (길이만 줄여 다시 거절당하지 않게)")
+  void changeNickname_tooLongWithControlCharacter_unstorableFirst() {
+    assertRejectedAndUnchanged(
+        user(), HANGUL_20 + "\u0000", User.NICKNAME_UNSTORABLE_MESSAGE);
+  }
+
+  @Test
+  @DisplayName("앞뒤의 보이지 않는 문자를 지우고 제어 문자만 남으면 쓸 수 없는 문자로 거절한다")
+  void changeNickname_controlCharacterBetweenStrippedInvisible_unstorable() {
+    assertRejectedAndUnchanged(user(), "\u3164\u0007\u3164", User.NICKNAME_UNSTORABLE_MESSAGE);
+  }
+
+  @Test
+  @DisplayName("앞뒤를 지워 비는 값은 지우기 전 길이가 21자여도 길이가 아니라 입력 안내로 거절한다")
+  void changeNickname_tooLongButEmptyAfterStrip_required() {
+    assertRejectedAndUnchanged(
+        user(), "\u3164".repeat(User.NICKNAME_MAX_LENGTH + 1), User.NICKNAME_REQUIRED_MESSAGE);
+  }
+
+  @Test
+  @DisplayName("지우지 않는 태그 문자만 21자면 길이가 아니라 입력 안내로 거절한다 (보이는 글자 없음이 먼저)")
+  void changeNickname_tooLongTagCharactersOnly_requiredBeforeTooLong() {
+    // given: 태그 문자 U+E0067 은 앞뒤에서도 지우지 않으므로 21자가 그대로 남는다
+    String tags21 = "\uDB40\uDC67".repeat(User.NICKNAME_MAX_LENGTH + 1);
+
+    // when & then
+    assertRejectedAndUnchanged(user(), tags21, User.NICKNAME_REQUIRED_MESSAGE);
+  }
+
+  @Test
+  @DisplayName("태그 문자 사이 줄바꿈처럼 보이지 않으면서 쓸 수 없는 문자면 쓸 수 없는 문자로 거절한다 (우선순위)")
+  void changeNickname_tagCharactersWithWhitespaceControl_unstorableBeforeRequired() {
+    // given: 줄바꿈은 보이지 않는 문자이자 제어 문자다. 양옆 태그 문자가 지워지지 않아 줄바꿈이 가운데에 남는다
+    String nickname = "\uDB40\uDC67\n\uDB40\uDC67";
+
+    // when & then
+    assertRejectedAndUnchanged(user(), nickname, User.NICKNAME_UNSTORABLE_MESSAGE);
   }
 }

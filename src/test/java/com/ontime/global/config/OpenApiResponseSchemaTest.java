@@ -311,7 +311,7 @@ class OpenApiResponseSchemaTest {
   }
 
   @Test
-  @DisplayName("요청 스키마는 바꾸지 않는다: Bean Validation 으로 정한 필수 필드만 required 다")
+  @DisplayName("요청 스키마는 바꾸지 않는다: 요청 DTO 에 정한 필수 필드만 required 다")
   void requestSchemas_untouched() {
     // when
     JsonNode create = schemas().path("CreateMeetingGroupRequest");
@@ -323,6 +323,9 @@ class OpenApiResponseSchemaTest {
         .doesNotContain("endDate", "daysOfWeek", "penaltyText", "fineAmount", "type");
     assertThat(update.has("required")).isFalse();
     assertThat(nullableFields("CreateMeetingGroupRequest")).isEmpty();
+    // 닉네임 변경은 Bean Validation 없이 도메인이 검사하지만 명세에는 필수로 표시한다(@Schema)
+    assertThat(textValues(schemas().path("ChangeNicknameRequest").path("required")))
+        .containsExactly("nickname");
   }
 
   @Test
