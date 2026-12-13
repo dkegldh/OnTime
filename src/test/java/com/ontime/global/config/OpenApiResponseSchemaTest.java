@@ -4,10 +4,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.ontime.TestcontainersConfiguration;
+import com.ontime.fine.domain.FineLedger;
+import com.ontime.fine.repository.FineLedgerRepository;
 import com.ontime.global.auth.jwt.JwtProvider;
+import com.ontime.group.domain.ArrivalRule;
+import com.ontime.group.domain.FineRule;
+import com.ontime.group.domain.GroupMember;
+import com.ontime.group.domain.MeetingGroup;
+import com.ontime.group.domain.Place;
+import com.ontime.group.repository.GroupMemberRepository;
+import com.ontime.group.repository.MeetingGroupRepository;
+import com.ontime.meeting.domain.Attendance;
+import com.ontime.meeting.domain.ExcuseRequest;
+import com.ontime.meeting.domain.Meeting;
+import com.ontime.meeting.repository.AttendanceRepository;
+import com.ontime.meeting.repository.ExcuseRequestRepository;
+import com.ontime.meeting.repository.MeetingRepository;
 import com.ontime.support.DatabaseCleaner;
+import com.ontime.support.MutableClock;
+import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
 import com.ontime.user.repository.UserRepository;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
@@ -36,7 +55,7 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, MutableClockConfig.class})
 class OpenApiResponseSchemaTest {
 
   private static final String SCHEMA_REF_PREFIX = "#/components/schemas/";
@@ -71,16 +90,41 @@ class OpenApiResponseSchemaTest {
               Map.entry("MemberFineSummary", Set.of("profileImageUrl")),
               Map.entry("UserResponse", Set.of("profileImageUrl"))));
 
+  /** 요청 본문 스키마. Bean Validation 으로 필수 여부가 정해지고 이 표시의 대상이 아니다. */
+  private static final Set<String> REQUEST_SCHEMAS =
+      Set.of(
+          "ArriveRequest",
+          "ChangeNicknameRequest",
+          "CreateExcuseRequest",
+          "CreateMeetingGroupRequest",
+          "JoinGroupRequest",
+          "LoginCodeRequest",
+          "RecordPaymentRequest",
+          "UpdateMeetingGroupRequest");
+
+  private static final Set<String> ERROR_SCHEMAS = Set.of("ErrorResponse", "ErrorCode");
+
+  private static final double LAT = 37.4979;
+  private static final double LNG = 127.0276;
+
   @Autowired private MockMvc mockMvc;
+  @Autowired private MutableClock clock;
   @Autowired private ObjectMapper objectMapper;
   @Autowired private UserRepository userRepository;
   @Autowired private JwtProvider jwtProvider;
   @Autowired private JdbcTemplate jdbcTemplate;
+  @Autowired private MeetingGroupRepository meetingGroupRepository;
+  @Autowired private GroupMemberRepository groupMemberRepository;
+  @Autowired private MeetingRepository meetingRepository;
+  @Autowired private AttendanceRepository attendanceRepository;
+  @Autowired private ExcuseRequestRepository excuseRequestRepository;
+  @Autowired private FineLedgerRepository fineLedgerRepository;
 
   private JsonNode apiDocs;
 
   @BeforeEach
   void setUp() throws Exception {
+    clock.setInstant(MutableClockConfig.NOW);
     MvcResult result = mockMvc.perform(get("/v3/api-docs")).andReturn();
     assertThat(result.getResponse().getStatus()).isEqualTo(200);
     apiDocs = objectMapper.readTree(result.getResponse().getContentAsString());
@@ -113,8 +157,12 @@ class OpenApiResponseSchemaTest {
           }
           for (JsonNode mediaType : response.getValue().path("content")) {
             String name = refName(mediaType.path("schema"));
+            String item = refName(mediaType.path("schema").path("items"));
             if (name != null) {
               queue.add(name);
+            }
+            if (item != null) {
+              queue.add(item);
             }
           }
         }
@@ -172,12 +220,47 @@ class OpenApiResponseSchemaTest {
   @Test
   @DisplayName("응답 스키마 목록은 기대 목록과 같다 (새 응답 DTO 를 만들면 이 테스트에 null 가능 필드를 적어야 한다)")
   void responseSchemas_matchExpectedList() {
-    assertThat(responseSchemaNames()).isEqualTo(EXPECTED_NULLABLE.keySet());
+    // when
+    Set<String> names = responseSchemaNames();
+
+    // then
+    assertThat(names).isEqualTo(EXPECTED_NULLABLE.keySet());
+  }
+
+  @Test
+  @DisplayName("명세의 모든 스키마는 응답·요청·에러 중 정확히 하나로 분류된다 (응답 탐색이 놓친 스키마가 없다)")
+  void componentSchemas_eachClassifiedAsResponseRequestOrError() {
+    // when
+    Set<String> all = new TreeSet<>(schemas().propertyNames());
+
+    // then
+    Set<String> classified = new TreeSet<>(EXPECTED_NULLABLE.keySet());
+    classified.addAll(REQUEST_SCHEMAS);
+    classified.addAll(ERROR_SCHEMAS);
+    assertThat(all).isEqualTo(classified);
+    assertThat(EXPECTED_NULLABLE.keySet()).doesNotContainAnyElementsOf(REQUEST_SCHEMAS);
+  }
+
+  @Test
+  @DisplayName("UserResponse 는 세 필드가 모두 required 이고 profileImageUrl 만 [string, null] 이다")
+  void userResponseSchema_requiredAllFields_onlyProfileImageUrlNullable() {
+    // when
+    JsonNode user = schemas().path("UserResponse");
+
+    // then
+    assertThat(textValues(user.path("required")))
+        .containsExactlyInAnyOrder("id", "nickname", "profileImageUrl");
+    assertThat(user.path("properties").path("profileImageUrl").path("type").valueStream())
+        .map(JsonNode::asString)
+        .containsExactly("string", "null");
+    assertThat(user.path("properties").path("nickname").path("type").asString())
+        .isEqualTo("string");
   }
 
   @Test
   @DisplayName("응답 스키마는 모든 필드가 required 다 (응답은 null 이어도 필드를 빠뜨리지 않는다)")
   void responseSchemas_allPropertiesRequired() {
+    // when & then
     for (String name : responseSchemaNames()) {
       JsonNode schema = schemas().path(name);
       Set<String> properties = new TreeSet<>(schema.path("properties").propertyNames());
@@ -190,11 +273,13 @@ class OpenApiResponseSchemaTest {
   @Test
   @DisplayName("응답 스키마에서 null 가능한 필드는 정확히 기대 목록의 필드뿐이다")
   void responseSchemas_nullableFieldsMatchExpected() {
+    // when
     Map<String, Set<String>> actual = new TreeMap<>();
     for (String name : responseSchemaNames()) {
       actual.put(name, nullableFields(name));
     }
 
+    // then
     assertThat(actual).isEqualTo(EXPECTED_NULLABLE);
   }
 
@@ -263,5 +348,100 @@ class OpenApiResponseSchemaTest {
     assertThat(List.copyOf(json.propertyNames()))
         .containsExactlyInAnyOrder("id", "nickname", "profileImageUrl");
     assertThat(json.get("profileImageUrl").isNull()).isTrue();
+  }
+
+  // ---- 실제 응답과 명세 대조 ----
+
+  private JsonNode getJson(String uri, User user) throws Exception {
+    MvcResult result =
+        mockMvc
+            .perform(
+                get(uri)
+                    .header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + jwtProvider.issue(user.getId()).token()))
+            .andReturn();
+    assertThat(result.getResponse().getStatus()).as(uri).isEqualTo(200);
+    return objectMapper.readTree(result.getResponse().getContentAsString());
+  }
+
+  /**
+   * 응답 JSON 을 스키마와 나란히 따라가며 값이 null 인 필드를 {@code 스키마.필드} 로 모은다. 명세에 없는 필드가 오면
+   * 실패한다.
+   */
+  private void collectNulls(JsonNode json, String schemaName, Set<String> nulls) {
+    JsonNode properties = schemas().path(schemaName).path("properties");
+    for (Map.Entry<String, JsonNode> field : json.properties()) {
+      JsonNode property = properties.path(field.getKey());
+      assertThat(property.isMissingNode())
+          .as(schemaName + "." + field.getKey() + " 가 명세에 있다")
+          .isFalse();
+      JsonNode value = field.getValue();
+      if (value.isNull()) {
+        nulls.add(schemaName + "." + field.getKey());
+      } else if (value.isObject() && refName(property) != null) {
+        collectNulls(value, refName(property), nulls);
+      } else if (value.isArray() && refName(property.path("items")) != null) {
+        for (JsonNode item : value) {
+          collectNulls(item, refName(property.path("items")), nulls);
+        }
+      }
+    }
+  }
+
+  private static Set<String> flatten(Map<String, Set<String>> bySchema) {
+    Set<String> flat = new TreeSet<>();
+    bySchema.forEach((schema, fields) -> fields.forEach(f -> flat.add(schema + "." + f)));
+    return flat;
+  }
+
+  @Test
+  @DisplayName("실제 응답에서 null 로 온 필드는 모두 명세에서 null 가능이고, null 가능으로 적은 필드는 모두 실제로 null 이 온다")
+  void actualResponses_nullFieldsMatchDeclaredNullable() throws Exception {
+    // given: null 이 가장 많이 나오는 상태
+    //   일회성 MONEY 그룹(종료일·요일·벌칙 문구 없음), 프로필 이미지 없는 사용자,
+    //   방장은 참석 행 없음(myStatus), 멤버는 READY(출발·도착 시각 없음) + 사유 없는 PENDING 빠지기 신청,
+    //   회차 없는 PAYMENT 원장 행(사유·회차·참조 행 없음), 모든 목록은 한 페이지(nextCursor 없음)
+    User owner = userRepository.save(User.create("방장"));
+    User member = userRepository.save(User.create("멤버"));
+    MeetingGroup group =
+        meetingGroupRepository.save(
+            MeetingGroup.createOneTime(
+                "금요일 모임",
+                Place.of("강남역", LAT, LNG),
+                LocalDate.of(2026, 12, 4),
+                LocalTime.of(19, 0),
+                ArrivalRule.of(5, 60, 200),
+                FineRule.money(3000),
+                MutableClockConfig.NOW));
+    groupMemberRepository.save(GroupMember.owner(group, owner));
+    groupMemberRepository.save(GroupMember.member(group, member));
+    Meeting meeting = meetingRepository.save(Meeting.oneTimeOf(group));
+    Attendance attendance = attendanceRepository.save(Attendance.ready(meeting, member));
+    excuseRequestRepository.save(ExcuseRequest.request(attendance, null, MutableClockConfig.NOW));
+    fineLedgerRepository.save(FineLedger.payment(group, member, 1000, MutableClockConfig.NOW));
+    String groupPath = "/api/v1/meeting-groups/" + group.getId();
+
+    // when
+    Set<String> nulls = new TreeSet<>();
+    collectNulls(getJson("/api/v1/users/me", owner), "UserResponse", nulls);
+    collectNulls(
+        getJson("/api/v1/meeting-groups", owner), "CursorResponseMeetingGroupSummary", nulls);
+    collectNulls(getJson(groupPath, owner), "MeetingGroupResponse", nulls);
+    collectNulls(
+        getJson(groupPath + "/members", owner), "CursorResponseGroupMemberSummary", nulls);
+    collectNulls(getJson(groupPath + "/meetings", owner), "CursorResponseMeetingSummary", nulls);
+    collectNulls(
+        getJson("/api/v1/meetings/" + meeting.getId(), owner), "MeetingDetailResponse", nulls);
+    collectNulls(
+        getJson(groupPath + "/excuse-requests", owner),
+        "CursorResponseExcuseRequestResponse",
+        nulls);
+    collectNulls(getJson(groupPath + "/fine-summary", owner), "FineSummaryResponse", nulls);
+    collectNulls(
+        getJson(groupPath + "/fine-ledger", owner), "CursorResponseFineLedgerItem", nulls);
+
+    // then
+    assertThat(nulls).isEqualTo(flatten(EXPECTED_NULLABLE));
   }
 }
