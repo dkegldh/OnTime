@@ -4,7 +4,6 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
-import io.swagger.v3.oas.models.responses.ApiResponse;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -13,6 +12,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
 import org.springdoc.core.customizers.OpenApiCustomizer;
@@ -35,6 +35,10 @@ import org.springframework.web.method.HandlerMethod;
  *       필수 여부가 정해지므로 건드리지 않는다.
  *   <li>스키마 이름과 Java 타입은 operation 단위로 짝을 지어 둔다(이름 규칙을 추측하지 않음). 그 뒤 스키마의 {@code $ref} 와
  *       record 필드 타입을 나란히 따라간다.
+ *   <li>지원하지 않는 모양은 조용히 넘기지 않고 명세 생성을 실패시킨다: 한 스키마 이름이 여러 타입을 가리킴, 요청 본문과 같은
+ *       스키마를 씀, null 가능한 {@code $ref} 필드.
+ *   <li>{@code GroupedOpenApi} 를 쓰지 않는 전제다. 그룹을 나누면 그룹 명세에는 {@code OpenApiCustomizer} 가 적용되지
+ *       않으므로 {@code GlobalOpenApiCustomizer} 로 바꿔야 한다.
  * </ul>
  */
 @Component
@@ -56,11 +60,32 @@ public class ResponseSchemaCustomizer implements OperationCustomizer, OpenApiCus
         .getResponses()
         .forEach(
             (code, response) -> {
-              if (code.startsWith("2")) {
-                refNames(response).forEach(name -> roots.putIfAbsent(name, body));
+              if (code.startsWith("2") && response.getContent() != null) {
+                for (MediaType mediaType : response.getContent().values()) {
+                  register(mediaType.getSchema(), body);
+                }
               }
             });
     return operation;
+  }
+
+  /** 본문이 {@code $ref} 면 그 타입, {@code List<X>} 처럼 배열이면 항목의 {@code $ref} 와 X 를 짝짓는다. */
+  private void register(Schema<?> schema, ResolvableType body) {
+    String name = refName(schema);
+    ResolvableType type = body;
+    if (name == null && schema != null && schema.getItems() != null) {
+      name = refName(schema.getItems());
+      type = body.asCollection().getGeneric(0);
+    }
+    if (name == null) {
+      return;
+    }
+    ResolvableType existing = roots.putIfAbsent(name, type);
+    if (existing != null && !existing.getType().equals(type.getType())) {
+      // 같은 스키마 이름에 다른 타입(다른 패키지의 같은 이름 등)이면 엉뚱한 record 로 표시하게 되므로 막는다.
+      throw new IllegalStateException(
+          "응답 스키마 " + name + " 가 서로 다른 타입을 가리킵니다: " + existing + ", " + type);
+    }
   }
 
   private static ResolvableType bodyType(HandlerMethod handlerMethod) {
@@ -71,20 +96,6 @@ public class ResponseSchemaCustomizer implements OperationCustomizer, OpenApiCus
     return type;
   }
 
-  private static Set<String> refNames(ApiResponse response) {
-    Set<String> names = new LinkedHashSet<>();
-    if (response.getContent() == null) {
-      return names;
-    }
-    for (MediaType mediaType : response.getContent().values()) {
-      String name = refName(mediaType.getSchema());
-      if (name != null) {
-        names.add(name);
-      }
-    }
-    return names;
-  }
-
   @Override
   public void customise(OpenAPI openApi) {
     if (openApi.getComponents() == null || openApi.getComponents().getSchemas() == null) {
@@ -93,6 +104,28 @@ public class ResponseSchemaCustomizer implements OperationCustomizer, OpenApiCus
     Map<String, Schema> schemas = openApi.getComponents().getSchemas();
     Set<String> visited = new HashSet<>();
     roots.forEach((name, type) -> apply(schemas, name, type, visited));
+    Set<String> shared = new TreeSet<>(visited);
+    shared.retainAll(requestBodySchemaNames(openApi));
+    if (!shared.isEmpty()) {
+      // 요청 본문에도 쓰는 record 를 모두 required 로 바꾸면 선택 입력이 필수로 보인다. 요청과 응답 DTO 를 나눠 쓴다.
+      throw new IllegalStateException("요청과 응답에 같은 스키마를 쓰고 있습니다: " + shared);
+    }
+  }
+
+  private static Set<String> requestBodySchemaNames(OpenAPI openApi) {
+    Set<String> names = new HashSet<>();
+    if (openApi.getPaths() == null) {
+      return names;
+    }
+    openApi.getPaths().values().stream()
+        .flatMap(pathItem -> pathItem.readOperations().stream())
+        .filter(operation -> operation.getRequestBody() != null)
+        .filter(operation -> operation.getRequestBody().getContent() != null)
+        .flatMap(operation -> operation.getRequestBody().getContent().values().stream())
+        .map(mediaType -> refName(mediaType.getSchema()))
+        .filter(name -> name != null)
+        .forEach(names::add);
+    return names;
   }
 
   private void apply(
