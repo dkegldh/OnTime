@@ -95,11 +95,18 @@ class UserControllerTest {
     return userRepository.findById(userId).orElseThrow().getNickname();
   }
 
-  private static void expectValidationFailed(ResultActions result) throws Exception {
+  /** 400 VALIDATION_FAILED 이고 문구가 정확히 {@code message} 다. 프론트가 그대로 보여주므로 필드 이름 접두어가 없어야 한다. */
+  private static void expectValidationFailed(ResultActions result, String message)
+      throws Exception {
     result
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.message").value(message));
   }
+
+  private static final String REQUIRED = "닉네임을 입력해 주세요.";
+  private static final String TOO_LONG = "닉네임은 20자까지 쓸 수 있어요.";
+  private static final String UNSTORABLE = "닉네임에 쓸 수 없는 문자가 있어요.";
 
   // ---- GET /me ----
 
@@ -222,21 +229,32 @@ class UserControllerTest {
   }
 
   @ParameterizedTest(name = "[{index}] \"{0}\"")
-  @ValueSource(
-      strings = {
-        "",
-        "   ",
-        "　",
-        "가나다라마바사아자차카타파하가나다라마바사",
-        "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
-      })
-  @DisplayName("빈 값, 공백뿐, 21자(한글/이모지)는 자르지 않고 400 이며 닉네임은 그대로다")
-  void changeNickname_invalid_badRequestAndUnchanged(String nickname) throws Exception {
+  @ValueSource(strings = {"", "   ", "　", "\u200B", "\u200B\u00A0\u3164"})
+  @DisplayName("빈 값, 공백뿐, 보이지 않는 문자뿐이면 400 '닉네임을 입력해 주세요.' 이며 닉네임은 그대로다")
+  void changeNickname_blankOrInvisible_requiredMessageAndUnchanged(String nickname)
+      throws Exception {
     // when
     ResultActions result = changeNickname(userId, Map.of("nickname", nickname));
 
     // then
-    expectValidationFailed(result);
+    expectValidationFailed(result, REQUIRED);
+    assertThat(storedNickname()).isEqualTo(ORIGINAL);
+  }
+
+  @ParameterizedTest(name = "[{index}] \"{0}\"")
+  @ValueSource(
+      strings = {
+        "가나다라마바사아자차카타파하가나다라마바사",
+        "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      })
+  @DisplayName("21자(한글/이모지)는 자르지 않고 400 '닉네임은 20자까지 쓸 수 있어요.' 이며 닉네임은 그대로다")
+  void changeNickname_twentyOneChars_tooLongMessageAndUnchanged(String nickname)
+      throws Exception {
+    // when
+    ResultActions result = changeNickname(userId, Map.of("nickname", nickname));
+
+    // then
+    expectValidationFailed(result, TOO_LONG);
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
@@ -247,7 +265,7 @@ class UserControllerTest {
     ResultActions result = changeNicknameRaw(userId, "{}");
 
     // then
-    expectValidationFailed(result);
+    expectValidationFailed(result, REQUIRED);
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
@@ -258,7 +276,7 @@ class UserControllerTest {
     ResultActions result = changeNicknameRaw(userId, "{\"nickname\":null}");
 
     // then
-    expectValidationFailed(result);
+    expectValidationFailed(result, REQUIRED);
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
@@ -269,7 +287,7 @@ class UserControllerTest {
     ResultActions result = changeNicknameRaw(userId, "{\"nickname\":\"a\\u0000b\"}");
 
     // then
-    expectValidationFailed(result);
+    expectValidationFailed(result, UNSTORABLE);
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
@@ -280,7 +298,7 @@ class UserControllerTest {
     ResultActions result = changeNicknameRaw(userId, "{\"nickname\":\"지각\\uD800대장\"}");
 
     // then
-    expectValidationFailed(result);
+    expectValidationFailed(result, UNSTORABLE);
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
@@ -291,7 +309,7 @@ class UserControllerTest {
     ResultActions result = changeNickname(userId, Map.of("nickname", "\u3164\u3164\u3164"));
 
     // then
-    expectValidationFailed(result);
+    expectValidationFailed(result, REQUIRED);
     assertThat(storedNickname()).isEqualTo(ORIGINAL);
   }
 
