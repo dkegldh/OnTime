@@ -40,6 +40,13 @@ import tools.jackson.databind.ObjectMapper;
 class UserControllerTest {
 
   private static final String ME = "/api/v1/users/me";
+
+  /** 닉네임 거절 문구. 프론트가 그대로 보여주는 문장이라 User 의 상수를 쓰지 않고 문장 그대로 적는다. */
+  private static final String REQUIRED = "닉네임을 입력해 주세요.";
+
+  private static final String TOO_LONG = "닉네임은 20자까지 쓸 수 있어요.";
+  private static final String UNSTORABLE = "닉네임에 쓸 수 없는 문자가 있어요.";
+
   private static final String ORIGINAL = "원래닉네임";
   private static final String IMAGE_URL = "https://example.com/profile.png";
 
@@ -103,10 +110,6 @@ class UserControllerTest {
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
         .andExpect(jsonPath("$.message").value(message));
   }
-
-  private static final String REQUIRED = "닉네임을 입력해 주세요.";
-  private static final String TOO_LONG = "닉네임은 20자까지 쓸 수 있어요.";
-  private static final String UNSTORABLE = "닉네임에 쓸 수 없는 문자가 있어요.";
 
   // ---- GET /me ----
 

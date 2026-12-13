@@ -224,7 +224,8 @@ class UserTest {
   @Test
   @DisplayName("앞뒤의 보이지 않는 문자를 빼고 21자면 거절하며 닉네임은 그대로다")
   void changeNickname_twentyOneCharsWithSurroundingInvisible_rejected() {
-    assertRejectedAndUnchanged(user(), "\u00A0" + HANGUL_20 + "사\uFEFF", User.NICKNAME_TOO_LONG_MESSAGE);
+    assertRejectedAndUnchanged(
+        user(), "\u00A0" + HANGUL_20 + "사\uFEFF", User.NICKNAME_TOO_LONG_MESSAGE);
   }
 
   @Test
@@ -314,15 +315,35 @@ class UserTest {
   }
 
   @Test
-  @DisplayName("보이지 않는 문자와 제어 문자로만 되어 있으면 쓸 수 없는 문자로 거절한다")
-  void changeNickname_invisibleWithControlCharacter_unstorableFirst() {
+  @DisplayName("앞뒤의 보이지 않는 문자를 지우고 제어 문자만 남으면 쓸 수 없는 문자로 거절한다")
+  void changeNickname_controlCharacterBetweenStrippedInvisible_unstorable() {
     assertRejectedAndUnchanged(user(), "\u3164\u0007\u3164", User.NICKNAME_UNSTORABLE_MESSAGE);
   }
 
   @Test
-  @DisplayName("21자 넘는 보이지 않는 문자뿐이면 길이가 아니라 입력 안내로 거절한다")
-  void changeNickname_tooLongInvisibleOnly_requiredFirst() {
+  @DisplayName("앞뒤를 지워 비는 값은 지우기 전 길이가 21자여도 길이가 아니라 입력 안내로 거절한다")
+  void changeNickname_tooLongButEmptyAfterStrip_required() {
     assertRejectedAndUnchanged(
         user(), "\u3164".repeat(User.NICKNAME_MAX_LENGTH + 1), User.NICKNAME_REQUIRED_MESSAGE);
+  }
+
+  @Test
+  @DisplayName("지우지 않는 태그 문자만 21자면 길이가 아니라 입력 안내로 거절한다 (보이는 글자 없음이 먼저)")
+  void changeNickname_tooLongTagCharactersOnly_requiredBeforeTooLong() {
+    // given: 태그 문자 U+E0067 은 앞뒤에서도 지우지 않으므로 21자가 그대로 남는다
+    String tags21 = "\uDB40\uDC67".repeat(User.NICKNAME_MAX_LENGTH + 1);
+
+    // when & then
+    assertRejectedAndUnchanged(user(), tags21, User.NICKNAME_REQUIRED_MESSAGE);
+  }
+
+  @Test
+  @DisplayName("태그 문자 사이 줄바꿈처럼 보이지 않으면서 쓸 수 없는 문자면 쓸 수 없는 문자로 거절한다 (우선순위)")
+  void changeNickname_tagCharactersWithWhitespaceControl_unstorableBeforeRequired() {
+    // given: 줄바꿈은 보이지 않는 문자이자 제어 문자다. 양옆 태그 문자가 지워지지 않아 줄바꿈이 가운데에 남는다
+    String nickname = "\uDB40\uDC67\n\uDB40\uDC67";
+
+    // when & then
+    assertRejectedAndUnchanged(user(), nickname, User.NICKNAME_UNSTORABLE_MESSAGE);
   }
 }
