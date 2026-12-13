@@ -1,6 +1,7 @@
 package com.ontime.fine.dto;
 
 import com.ontime.fine.domain.FineTally;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 벌금 요약의 사용자 한 명.
@@ -12,7 +13,7 @@ import com.ontime.fine.domain.FineTally;
 public record MemberFineSummary(
     Long userId,
     String nickname,
-    String profileImageUrl,
+    @Nullable String profileImageUrl,
     boolean currentMember,
     long lateCount,
     long absentCount,

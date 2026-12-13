@@ -3,6 +3,7 @@ package com.ontime.meeting.dto;
 import com.ontime.meeting.domain.AttendanceStatus;
 import com.ontime.meeting.domain.MeetingStatus;
 import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 그룹의 회차 목록 한 항목.
@@ -14,4 +15,4 @@ public record MeetingSummary(
     Instant meetingAt,
     MeetingStatus status,
     String placeName,
-    AttendanceStatus myStatus) {}
+    @Nullable AttendanceStatus myStatus) {}

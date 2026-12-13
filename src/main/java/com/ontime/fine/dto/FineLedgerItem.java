@@ -5,6 +5,7 @@ import com.ontime.fine.domain.FineLedger;
 import com.ontime.fine.domain.FineLedgerType;
 import com.ontime.meeting.domain.Meeting;
 import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 원장 내역 한 항목.
@@ -19,13 +20,13 @@ import java.time.Instant;
 public record FineLedgerItem(
     Long id,
     FineLedgerType type,
-    ChargeReason reason,
+    @Nullable ChargeReason reason,
     long amount,
     Long userId,
     String nickname,
-    Long meetingId,
-    Instant meetingAt,
-    Long refLedgerId,
+    @Nullable Long meetingId,
+    @Nullable Instant meetingAt,
+    @Nullable Long refLedgerId,
     Instant createdAt) {
 
   /** 원장 행에서 만든다. 사용자와 회차는 트랜잭션 안에서 읽는다. */

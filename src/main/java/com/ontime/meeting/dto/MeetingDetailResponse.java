@@ -7,6 +7,7 @@ import com.ontime.meeting.domain.MeetingStatus;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 회차 상세. 장소와 규칙은 그룹이 아니라 회차에 복사해 둔 값(스냅샷)이다.
@@ -28,8 +29,8 @@ public record MeetingDetailResponse(
     int arrivalRadiusM,
     FineType fineType,
     long fineAmount,
-    String penaltyText,
-    AttendanceStatus myStatus,
+    @Nullable String penaltyText,
+    @Nullable AttendanceStatus myStatus,
     List<AttendanceResponse> attendances) {
 
   public static MeetingDetailResponse of(

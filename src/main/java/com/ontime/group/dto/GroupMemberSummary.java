@@ -2,6 +2,7 @@ package com.ontime.group.dto;
 
 import com.ontime.group.domain.GroupRole;
 import java.time.Instant;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 멤버 목록의 한 항목.
@@ -13,6 +14,6 @@ public record GroupMemberSummary(
     Long memberId,
     Long userId,
     String nickname,
-    String profileImageUrl,
+    @Nullable String profileImageUrl,
     GroupRole role,
     Instant joinedAt) {}
