@@ -2,6 +2,7 @@ package com.ontime.fine.dto;
 
 import com.ontime.group.domain.FineType;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 그룹의 벌금 요약.
@@ -11,4 +12,4 @@ import java.util.List;
  * @param members 현재 멤버(참여 순), 그 뒤 원장 행이 남은 나간 사용자(userId 순)
  */
 public record FineSummaryResponse(
-    FineType fineType, String penaltyText, List<MemberFineSummary> members) {}
+    FineType fineType, @Nullable String penaltyText, List<MemberFineSummary> members) {}
