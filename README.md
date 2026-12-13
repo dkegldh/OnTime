@@ -342,7 +342,7 @@ erDiagram
   - 예외: `Accept` 에 JSON 이 없는 요청의 `406` 은 JSON 으로 쓸 수 없어 본문 없이 끝납니다. 컨트롤러에 닿기 전 필터에서 난 예외(인증 실패 `401` 제외)는 Spring 기본 에러 처리(`/error`)로 끝납니다.
   - Swagger 명세(`/v3/api-docs`)에는 `components.schemas` 에 `ErrorResponse` 와 `ErrorCode`(모든 에러 코드 enum, 설명에 코드별 HTTP 상태와 기본 메시지)가 있고, 모든 API 의 `default` 응답이 `ErrorResponse` 를 참조합니다. 인증 실패 `401` 도 같은 형식입니다. `default` 응답 설명에 위 공통 코드와 `406` 예외를 적었습니다. 엔드포인트별로 나올 수 있는 코드는 아래 API 별 "에러" 표를 봅니다.
 - **응답 필드**: 응답 본문은 null 인 필드도 빼지 않고 `null` 로 보냅니다. Swagger 명세에서 응답 스키마(2xx 본문과 그 안의 객체)의 필드는 모두 `required` 이고, null 이 올 수 있는 필드만 `type` 에 `"null"` 이 있습니다(OpenAPI 3.1, 예: `"type": ["string", "null"]`, enum 이면 값 목록에도 `null`). 그래서 생성한 타입은 `profileImageUrl: string | null` 처럼 나옵니다. 요청 스키마의 필수 여부는 요청 값 검증(`@NotNull` 등)을 따릅니다.
-  - 코드에서는 응답 record 의 null 가능 필드에 JSpecify `@Nullable` 을 붙이고(`ResponseSchemaCustomizer` 가 명세에 반영), 응답 DTO 를 새로 만들면 `OpenApiResponseSchemaTest` 의 null 가능 필드 목록에도 적습니다.
+  - 코드에서는 응답 record 의 null 가능 필드에 JSpecify `@Nullable` 을 붙이고(`ResponseSchemaCustomizer` 가 명세에 반영), 응답 DTO 를 새로 만들면 `OpenApiResponseSchemaTest` 의 null 가능 필드 목록에도 적습니다. `@Nullable` 은 이 표시에만 쓰고, 다른 코드(메서드 반환값, 매개변수)에는 붙이지 않습니다. 같은 record 를 요청과 응답에 함께 쓰면 명세 생성이 실패합니다(요청의 선택 입력이 필수로 보이므로).
 <a id="중복-요청-방지"></a>
 - **중복 요청 방지 (`Idempotency-Key`)**: 아래 표에 ★ 를 붙인 API 는 선택 헤더 `Idempotency-Key` 를 받습니다(UUID 권장). 같은 사용자가 같은 메서드·경로에 같은 키로 다시 보내면 다시 실행하지 않고 처음 성공한 응답(상태, 본문, `Location`)을 `Idempotent-Replayed: true` 헤더와 함께 돌려줍니다. 헤더가 없으면 매번 실행합니다.
   - 적용 API: 그룹 생성, 출발, 도착, 납부 기록. (그룹 참여·빠지기·면제 등은 DB 제약이나 상태 검사로 중복이 이미 막힙니다)
