@@ -71,5 +71,6 @@
 - [x] 스키마 관리: `ddl-auto` → Flyway 전환 (#67: `V1__init_schema.sql` 에 Hibernate 스키마와 부분 유니크 인덱스를 옮기고 `ddl-auto: validate`. 전후 `pg_dump --schema-only` 가 Flyway 기록 테이블 말고 같음을 확인. Hibernate create 스크립트는 `invite_codes.group_id` 유니크 제약 이름을 빠뜨려 직접 붙임)
 
 ### Phase 7. 배포
-- [ ] Docker 이미지 빌드, GitHub Actions CI (테스트 자동 실행)
+- [x] GitHub Actions CI (테스트 자동 실행) (#11: `.github/workflows/ci.yml`. `develop`·`main` 으로 가는 PR 과 두 브랜치 push 마다 `./gradlew check` 실행. Testcontainers 통합 테스트 포함, 서비스 클래스마다 라인 커버리지 80% 미만이면 실패(JaCoCo), 테스트·커버리지 리포트 7일 보관. 같은 PR 의 새 커밋은 이전 실행을 취소하고, push 는 커밋마다 검증)
+- [ ] Docker 이미지 빌드 (애플리케이션 `Dockerfile`, CI 에서 이미지 빌드)
 - [ ] AWS EC2 + RDS 배포, CD
