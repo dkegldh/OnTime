@@ -322,7 +322,7 @@ erDiagram
   - `(group_id, id)` 인덱스: 벌금 요약, 원장 내역(id 내림차순 커서), 잔액 검사. 사용자 조건은 그룹 행 안에서 거릅니다.
   - 부분 인덱스 `(group_id, ref_ledger_id) WHERE type = 'WAIVE'`: 요약에서 CHARGE 가 면제됐는지 볼 때 그 그룹의 WAIVE 만 읽습니다.
   - 원장 53만 행에서 그룹 단위 조회가 8~23ms → 0.04~0.6ms 가 됐고, 원장 INSERT 는 약 15% 느려졌습니다. 측정 방법과 실행 계획은 `docs/perf/fine-ledger-index.md`.
-  - k6 부하 테스트(#88): 벌금 조회 API 가 변경 전에는 초당 약 200요청에서 DB CPU 포화로 p95 8초가 됐고, 변경 후에는 초당 약 1,600요청에서도 p95 2.1ms 입니다. `docs/perf/fine-ledger-load-test.md`.
+  - k6 부하 테스트(#88, DB CPU 2코어 제한, 노트북 한 대): 벌금 조회 API 가 변경 전에는 초당 100~120요청 사이에서 DB CPU 가 한도에 닿았고, 변경 후에는 초당 약 1,600요청까지 p95 3ms 이하였습니다. 초당 약 100요청에서 p95 21.0 → 6.3ms, DB CPU 1.67 → 0.11코어. `docs/perf/fine-ledger-load-test.md`.
 - 통합 테스트는 원장 행을 repository로 지우지 않고 `DatabaseCleaner`(테스트 전용)로 전체 테이블을 `TRUNCATE ... CASCADE` 합니다.
 
 ## API 명세
