@@ -119,6 +119,10 @@ class FineControllerTest {
     return userRepository.save(User.create(nickname));
   }
 
+  private User saveUser(String nickname, String profileImageUrl) {
+    return userRepository.save(User.create(nickname, profileImageUrl));
+  }
+
   /** 새 회차에서 지각 도착한 행에 CHARGE(사유 LATE) 를 기록하고 원장 id 를 돌려준다. */
   private Long chargeLate(MeetingGroup group, User user) {
     Meeting meeting = meetingRepository.save(Meeting.oneTimeOf(group));
@@ -321,6 +325,51 @@ class FineControllerTest {
         .andExpect(jsonPath("$.members[1].currentMember").value(false))
         .andExpect(jsonPath("$.members[1].absentCount").value(1))
         .andExpect(jsonPath("$.members[1].balance").value(6000));
+  }
+
+  @Test
+  @DisplayName("요약의 닉네임·프로필 이미지는 각자 것이다: 현재 멤버와 나간 사용자 모두 (나간 사용자는 원장 쪽에서 읽는다)")
+  void summary_profileImages_comeFromEachOwnUser() throws Exception {
+    // given: 현재 멤버와 나간 사용자에게 서로 다른 이미지. 나간 사용자의 정보는 멤버 목록이 아니라 원장 집계에서 온다
+    User current = saveUser("현재멤버", "https://example.com/current.png");
+    groupMemberRepository.save(GroupMember.member(group, current));
+    User former = saveUser("나간멤버", "https://example.com/former.png");
+    groupMemberRepository.save(GroupMember.member(group, former));
+    chargeLate(group, current);
+    chargeAbsent(group, former);
+    leave(former);
+
+    // when, then: 방장, 멤버, 현재멤버(참여 순) 뒤에 나간 사용자
+    summary(owner, group.getId())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.members", hasSize(4)))
+        .andExpect(jsonPath("$.members[2].userId").value(current.getId()))
+        .andExpect(jsonPath("$.members[2].nickname").value("현재멤버"))
+        .andExpect(
+            jsonPath("$.members[2].profileImageUrl").value("https://example.com/current.png"))
+        .andExpect(jsonPath("$.members[3].userId").value(former.getId()))
+        .andExpect(jsonPath("$.members[3].currentMember").value(false))
+        .andExpect(jsonPath("$.members[3].nickname").value("나간멤버"))
+        .andExpect(
+            jsonPath("$.members[3].profileImageUrl").value("https://example.com/former.png"));
+  }
+
+  @Test
+  @DisplayName("같은 사유의 지각 2건 중 1건만 면제하면 지각 1회로 센다: 부과 6,000, 면제 3,000, 잔액 3,000")
+  void summary_oneOfTwoLateWaived_countsOneLate() throws Exception {
+    // given
+    Long firstLate = chargeLate(group, member);
+    chargeLate(group, member);
+    insertLedger("WAIVE", member, 3000, firstLate);
+
+    // when, then
+    summary(owner, group.getId())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.members[1].userId").value(member.getId()))
+        .andExpect(jsonPath("$.members[1].lateCount").value(1))
+        .andExpect(jsonPath("$.members[1].chargedAmount").value(6000))
+        .andExpect(jsonPath("$.members[1].waivedAmount").value(3000))
+        .andExpect(jsonPath("$.members[1].balance").value(3000));
   }
 
   @Test
