@@ -22,8 +22,13 @@ psql_() { docker exec -i "$NAME" psql -q -U postgres -d ontime -v ON_ERROR_STOP=
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 # 비밀번호 없는 로컬 전용 컨테이너다(포트를 열지 않고 docker exec 로만 접속).
 docker run -d --name "$NAME" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=ontime postgres:18 >/dev/null
-trap '[ "${KEEP:-0}" = 1 ] || docker rm -f "$NAME" >/dev/null' EXIT
-until docker exec "$NAME" pg_isready -U postgres -d ontime -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done
+OUT=$(mktemp)
+trap 'rm -f "$OUT"; [ "${KEEP:-0}" = 1 ] || docker rm -f "$NAME" >/dev/null' EXIT
+for i in $(seq 60); do
+  docker exec "$NAME" pg_isready -U postgres -d ontime -h 127.0.0.1 >/dev/null 2>&1 && break
+  [ "$i" = 60 ] && { echo "PostgreSQL 이 60초 안에 뜨지 않았습니다" >&2; exit 1; }
+  sleep 1
+done
 
 psql_ < "$MIGRATION/V1__init_schema.sql"
 psql_ < "$MIGRATION/V2__create_shedlock.sql"
@@ -32,8 +37,7 @@ psql_ < "$DIR/seed.sql" | grep -E '^ *(CHARGE|PAYMENT|WAIVE) ' || true
 
 # 같은 측정을 RUNS 번 돌려 측정 항목(====)마다 실행 시간 중앙값과 원장 스캔 방식을 출력한다.
 measure() {
-  local file=$1 gid=$2 out
-  out=$(mktemp)
+  local file=$1 gid=$2 out=$OUT
   for _ in $(seq "$RUNS"); do psql_ -v gid="$gid" < "$file"; done > "$out" 2>&1
   awk -v runs="$RUNS" '
     /^==== / { key = substr($0, 6); if (!(key in seen)) { seen[key] = 1; order[++n] = key } next }
@@ -46,7 +50,6 @@ measure() {
         printf "  %-34s %8.3f ms   %s\n", k, a[int((m + 1) / 2)], scan[k]
       }
     }' "$out"
-  rm -f "$out"
 }
 
 # 원장 INSERT 10만 행(PAYMENT, 롤백)의 시간. 인덱스가 늘면 쓰기 비용이 얼마나 느는지 본다.
