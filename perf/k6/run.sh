@@ -1,27 +1,34 @@
 #!/usr/bin/env bash
-# 벌금 조회 API 부하 테스트: #86 인덱스·쿼리 변경 전후 비교 (#88). 결과 정리는 docs/perf/fine-ledger-load-test.md.
+# Fine query API load test: compares before and after the #86 index/query change (#88). Results are written up in docs/perf/fine-ledger-load-test.md.
 #
-# 1. 버리는 PostgreSQL 18(CPU 2, 메모리 2GB), Redis 컨테이너를 127.0.0.1 의 별도 포트로 띄운다. 로컬 DB(docker compose)는
-#    건드리지 않는다.
-# 2. 변경 전 커밋(BEFORE_REF, 기본 #86 머지 직전 develop)을 git worktree 로 빌드해 띄운다. Flyway 가 V1·V2 를 적용하면
-#    시드(perf/fine-ledger/seed.sql, 원장 53만 행)를 넣고 측정한다.
-# 3. 지금 작업 트리를 빌드해 같은 DB 에 띄운다. Flyway 가 V3(인덱스)를 적용하면 같은 측정을 한다.
-# 측정: RATES 의 초당 반복 수마다 고정 부하로 DURATION 동안 잰다(반복 1번 = 요청 약 4번). 각 측정 전에 60초 워밍업.
-# p95 가 1초를 넘거나 k6 가 버린 반복이 1%를 넘으면(앱이 따라오지 못함) 그 버전은 더 높은 단계를 건너뛴다.
-# 측정 구간 동안 DB 컨테이너 CPU 사용률(docker stats, 한도 200% = CPU 2개)도 기록한다.
+# Steps
+#   1. Start throwaway PostgreSQL 18 (2 CPUs, 2GB memory) and Redis 7.4 containers on separate ports on 127.0.0.1.
+#      The local DB (docker compose) is not touched.
+#   2. Build the before commit (BEFORE_REF, default: develop just before #86 was merged) from a git worktree and start it.
+#      Once Flyway has applied V1 and V2, load the seed (perf/fine-ledger/seed.sql, 530k ledger rows) and run vacuum analyze.
+#   3. Measure the before version, then the current working tree, against the same DB. The after version gets V3 (indexes) applied by Flyway.
+#      Restart PostgreSQL before each version so both start with an empty shared_buffers. (The OS page cache inside
+#      the Docker VM is not cleared.)
+#   4. For each per-second iteration count in RATES, run REPEATS times. Each run starts a fresh app (so JIT state and step order
+#      don't carry over), warms up for 30 seconds, then measures for DURATION. One iteration is about 4 requests.
+#      The first time the median p95 of a step exceeds 1 second or the median dropped-iteration ratio exceeds 1%, that version skips the higher steps.
+#   5. Over each measurement window, record DB container CPU (cgroup usage_usec, nr_throttled), app and k6 process CPU,
+#      and the number of active DB connections, sampled about once per second.
 #
-# JWT 서명 키는 실행마다 새로 만들고 저장하지 않는다. 결과(k6 요약 JSON, 앱 로그)는 OUT 디렉터리에 남는다.
+# The JWT signing key is regenerated on every run and is never saved. Results (per-run k6 JSON, samples, app logs, results.tsv) stay in OUT.
 #
-# 사용법 (저장소 루트에서, Docker·k6·jq 필요):
+# Usage (from the repository root; needs Docker, k6, jq, perl):
 #   perf/k6/run.sh
-#   RATES="25 50" DURATION=20s perf/k6/run.sh
+#   RATES="25 50" REPEATS=1 DURATION=20s perf/k6/run.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
 BEFORE_REF=${BEFORE_REF:-5098581}
-RATES=${RATES:-"10 25 50 100 200 400"}
+RATES=${RATES:-"10 25 30 35 40 50 100 200 400 800"}
+REPEATS=${REPEATS:-3}
 DURATION=${DURATION:-30s}
+VUS=${VUS:-300}
 OUT=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/ontime-k6.XXXXXX")}
 PG=ontime-k6-pg
 REDIS=ontime-k6-redis
@@ -30,16 +37,23 @@ REDIS_PORT=56379
 APP_PORT=18080
 WORKTREE="$OUT/before-src"
 APP_PID=
+SAMPLER_PID=
 
+[[ "$DURATION" =~ ^[0-9]+s$ ]] || { echo "DURATION 은 초 단위(예: 30s)여야 합니다: $DURATION" >&2; exit 2; }
+DURATION_S=${DURATION%s}
+mkdir -p "$OUT"
 JWT_SECRET=$(openssl rand -hex 32)
 
 cleanup() {
+  [ -n "$SAMPLER_PID" ] && kill "$SAMPLER_PID" 2>/dev/null || true
   [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null && wait "$APP_PID" 2>/dev/null || true
   docker rm -f "$PG" "$REDIS" >/dev/null 2>&1 || true
   git -C "$ROOT" worktree remove --force "$WORKTREE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 psql_() { docker exec -i "$PG" psql -q -U ontime -d ontime -v ON_ERROR_STOP=1 "$@"; }
 
 wait_for() {  # $1 설명, 나머지: 성공할 때까지 돌릴 명령
@@ -51,8 +65,12 @@ wait_for() {  # $1 설명, 나머지: 성공할 때까지 돌릴 명령
   done
 }
 
-start_app() {  # $1 jar, $2 이름
-  # 비밀값이 아니라 기동에만 필요한 더미 OAuth 값이다. SQL 로그는 꺼서 측정에 섞이지 않게 한다.
+
+start_app() {  # $1 jar, $2 로그 이름
+  if curl -s -o /dev/null "http://127.0.0.1:$APP_PORT/"; then
+    echo "포트 $APP_PORT 을 이미 다른 프로세스가 쓰고 있습니다" >&2; exit 1
+  fi
+  # 비밀값이 아니라 기동에만 필요한 더미 OAuth 값이다. SQL 로그와 스케줄러는 꺼서 측정에 섞이지 않게 한다.
   GOOGLE_CLIENT_ID=k6-dummy GOOGLE_CLIENT_SECRET=k6-dummy KAKAO_CLIENT_ID=k6-dummy KAKAO_CLIENT_SECRET=k6-dummy \
   JWT_SECRET_KEY="$JWT_SECRET" \
   java -Xms1g -Xmx1g -jar "$1" \
@@ -64,65 +82,117 @@ start_app() {  # $1 jar, $2 이름
     --ontime.scheduler.enabled=false \
     > "$OUT/app-$2.log" 2>&1 &
   APP_PID=$!
-  wait_for "앱($2)" curl -sf "http://127.0.0.1:$APP_PORT/api/v1/health"
+  for i in $(seq 120); do
+    # 시작 전에 포트가 비어 있었으므로, 여기서 응답하는 것은 이번에 띄운 앱이다
+    curl -sf "http://127.0.0.1:$APP_PORT/api/v1/health" >/dev/null 2>&1 && return 0
+    kill -0 "$APP_PID" 2>/dev/null || { echo "앱($2)이 뜨지 못했습니다: $OUT/app-$2.log" >&2; exit 1; }
+    sleep 1
+  done
+  echo "앱($2)이 120초 안에 준비되지 않았습니다" >&2; exit 1
 }
 
 stop_app() {
   kill "$APP_PID"; wait "$APP_PID" 2>/dev/null || true; APP_PID=
 }
 
-k6_() {  # $1 이름, 나머지: k6 환경 변수
-  local name=$1 sampler; shift
-  # DB CPU 를 2초 간격으로 기록한다. 워밍업(60초)이 끝난 뒤의 표본만 쓴다.
-  (
-    start=$(date +%s)
-    while true; do
-      cpu=$(docker stats --no-stream --format '{{.CPUPerc}}' "$PG" | tr -d '%')
-      echo "$(( $(date +%s) - start )) $cpu"
-      sleep 2
-    done
-  ) > "$OUT/$name.dbcpu" 2>/dev/null &
-  sampler=$!
-  env "$@" BASE_URL="http://127.0.0.1:$APP_PORT" JWT_SECRET="$JWT_SECRET" SUMMARY_OUT="$OUT/$name.json" \
-    k6 run --quiet --no-color perf/k6/fine-ledger.js > "$OUT/$name.log" 2>&1
-  kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null || true
-  report "$name"
-  awk '$1 >= 62 && $2 != "" { n++; s += $2; if ($2 > m) m = $2 }
-       END { if (n) printf "    DB CPU        평균 %.0f%% / 최대 %.0f%% (한도 200%%, 표본 %d개)\n", s / n, m, n }' \
-    "$OUT/$name.dbcpu"
+restart_pg() {
+  docker restart "$PG" >/dev/null
+  wait_for PostgreSQL docker exec "$PG" pg_isready -U ontime -d ontime -h 127.0.0.1
 }
 
-report() {  # k6 요약 JSON 에서 측정 구간만 뽑아 한 줄씩 출력
-  jq -r --arg name "$1" '
-    def ms(m): if m == null then "-" else (m.values | "p50 \(.med|.*100|round/100) / p95 \(."p(95)"|.*100|round/100) / p99 \(."p(99)"|.*100|round/100) ms") end;
+cpu_seconds() {  # ps 의 누적 CPU 시간([[시:]분:]초.xx) → 초. 프로세스가 없으면 빈 값
+  ps -o time= -p "$1" 2>/dev/null | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }'
+}
+
+# 약 1초 간격 표본: 시각(ms) DB_usage_usec DB_nr_throttled 앱_CPU초 k6_CPU초 DB_active연결
+sample_loop() {  # $1 k6 PID
+  while docker inspect "$PG" >/dev/null 2>&1 && kill -0 "$1" 2>/dev/null; do
+    local stat active
+    stat=$(docker exec "$PG" cat /sys/fs/cgroup/cpu.stat | awk '$1 == "usage_usec" { u = $2 } $1 == "nr_throttled" { t = $2 } END { print u, t }')
+    active=$(psql_ -At -c "select count(*) from pg_stat_activity where state = 'active' and backend_type = 'client backend' and pid <> pg_backend_pid();" 2>/dev/null || echo "")
+    echo "$(now_ms) $stat $(cpu_seconds "$APP_PID") $(cpu_seconds "$1") $active"
+    sleep 1
+  done
+}
+
+run_once() {  # $1 버전, $2 rate, $3 회차
+  local name="$1-rate-$2-run-$3" k6_pid
+  env BASE_URL="http://127.0.0.1:$APP_PORT" JWT_SECRET="$JWT_SECRET" RATE="$2" DURATION="$DURATION" VUS="$VUS" \
+    SUMMARY_OUT="$OUT/$name.json" k6 run --quiet --no-color perf/k6/fine-ledger.js > "$OUT/$name.log" 2>&1 &
+  k6_pid=$!
+  sample_loop "$k6_pid" > "$OUT/$name.samples" 2>/dev/null &
+  SAMPLER_PID=$!
+  wait "$k6_pid" || { echo "k6 실패: $OUT/$name.log" >&2; exit 1; }
+  kill "$SAMPLER_PID" 2>/dev/null || true; wait "$SAMPLER_PID" 2>/dev/null || true; SAMPLER_PID=
+  record "$1" "$2" "$3" "$name"
+}
+
+# 한 번의 실행을 results.tsv 한 줄로 남긴다. CPU 는 측정 구간 [t0 + 워밍업, + DURATION] 안의 첫 표본과 마지막 표본의 차이로 계산한다.
+record() {  # $1 버전, $2 rate, $3 회차, $4 이름
+  local json="$OUT/$4.json" ws we cpu
+  ws=$(jq '.setup_data.t0 + .setup_data.warmupMs' "$json")
+  we=$(( ws + DURATION_S * 1000 ))
+  cpu=$(awk -v ws="$ws" -v we="$we" '
+    NF >= 6 && $1 >= ws && $1 <= we {
+      if (!n) { t0 = $1; u0 = $2; th0 = $3; a0 = $4; k0 = $5 }
+      t1 = $1; u1 = $2; th1 = $3; a1 = $4; k1 = $5; act += $6; n++
+    }
+    END {
+      if (n < 2) { print "- - - - -"; exit }
+      sec = (t1 - t0) / 1000
+      printf "%.2f %d %.2f %.2f %.1f\n", (u1 - u0) / 1e6 / sec, th1 - th0, (a1 - a0) / sec, (k1 - k0) / sec, act / n
+    }' "$OUT/$4.samples")
+  jq -r --arg v "$1" --argjson rate "$2" --argjson run "$3" --argjson dur "$DURATION_S" --arg cpu "$cpu" '
     .metrics as $m
-    | "  [\($name)] 요청 \($m["http_reqs{phase:measure}"].values.count), 실패율 \($m["http_req_failed{phase:measure}"].values.rate), 버린 반복 \($m.dropped_iterations.values.count // 0)",
-      "    전체           \(ms($m["http_req_duration{phase:measure}"]))",
-      ( ["summary","ledger_first","ledger_cursor","ledger_user"][] as $n
-        | "    \($n | . + "               " | .[0:15]) \(ms($m["http_req_duration{phase:measure,name:\($n)}"]))" )
-  ' "$OUT/$1.json"
+    | def p(k; s): ($m[k].values[s] // null) | if . == null then "-" else (. * 100 | round / 100 | tostring) end;
+      ($cpu | split(" ")) as $c
+    | [ $v, $rate, $run,
+        (($m["http_reqs{phase:measure}"].values.count // 0) / $dur * 10 | round / 10),
+        p("http_req_duration{phase:measure}"; "med"),
+        p("http_req_duration{phase:measure}"; "p(95)"),
+        p("http_req_duration{phase:measure}"; "p(99)"),
+        (($m["dropped_iterations{scenario:measure}"].values.count // 0) / ($rate * $dur) * 1000 | round / 10),
+        ($m["http_req_failed{phase:measure}"].values.rate // 0),
+        ($m["checks{phase:measure}"].values.rate // 0),
+        ($m["cursor_skipped{phase:measure}"].values.count // 0),
+        $c[0], $c[1], $c[2], $c[3], $c[4],
+        p("http_req_duration{phase:measure,name:summary}"; "p(95)"),
+        p("http_req_duration{phase:measure,name:ledger_first}"; "p(95)"),
+        p("http_req_duration{phase:measure,name:ledger_cursor}"; "p(95)"),
+        p("http_req_duration{phase:measure,name:ledger_user}"; "p(95)") ]
+    | @tsv' "$json" | tee -a "$OUT/results.tsv" | awk -F'\t' '{
+      printf "  %s %s회/초 #%s  처리 %s 요청/초, p50 %s / p95 %s / p99 %s ms, 버린 반복 %s%%, 실패 %s, check %s, DB %s코어(스로틀 %s) 앱 %s코어 k6 %s코어, DB 활성 연결 %s\n",
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16 }'
 }
 
-measure() {  # $1 버전 이름
-  local name
+median_of() {  # results.tsv 에서 버전·rate 의 열 $3 중앙값
+  awk -F'\t' -v v="$1" -v r="$2" -v c="$3" '$1 == v && $2 == r { a[n++] = $c } END {
+    for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) if (a[j] + 0 < a[i] + 0) { t = a[i]; a[i] = a[j]; a[j] = t }
+    print a[int((n - 1) / 2)] }' "$OUT/results.tsv"
+}
+
+measure() {  # $1 버전, $2 jar
   for rate in $RATES; do
-    name="$1-rate-$rate"
-    k6_ "$name" RATE="$rate" DURATION="$DURATION"
-    # 버린 반복 비율 = 버린 반복 / (측정 구간 목표 반복 수 = RATE × 측정 초)
-    if jq -e --argjson target "$(( rate * ${DURATION%s} ))" '
-          (.metrics["http_req_duration{phase:measure}"].values."p(95)" > 1000)
-          or (((.metrics.dropped_iterations.values.count // 0) / $target) > 0.01)' "$OUT/$name.json" >/dev/null; then
-      echo "  → 초당 $rate 회에서 한계를 넘어 더 높은 단계는 건너뜁니다"
+    for run in $(seq "$REPEATS"); do
+      start_app "$2" "$1-$rate-$run"
+      run_once "$1" "$rate" "$run"
+      stop_app
+    done
+    local p95 dropped
+    p95=$(median_of "$1" "$rate" 6); dropped=$(median_of "$1" "$rate" 8)
+    if awk -v p="$p95" -v d="$dropped" 'BEGIN { exit !((p + 0) > 1000 || (d + 0) > 1) }'; then
+      echo "  → $1: 초당 $rate 회에서 한계를 넘어(p95 중앙값 ${p95}ms, 버린 반복 ${dropped}%) 더 높은 단계는 건너뜁니다"
       break
     fi
   done
 }
 
 echo "결과 디렉터리: $OUT"
+printf 'version\trate\trun\treq_per_s\tp50\tp95\tp99\tdropped_pct\tfail_rate\tcheck_rate\tcursor_skipped\tdb_cores\tdb_throttled\tapp_cores\tk6_cores\tdb_active\tp95_summary\tp95_ledger_first\tp95_ledger_cursor\tp95_ledger_user\n' > "$OUT/results.tsv"
 
 echo "## 빌드"
 git -C "$ROOT" worktree add --detach "$WORKTREE" "$BEFORE_REF" >/dev/null
-(cd "$WORKTREE" && ./gradlew -q bootJar -x test) 
+(cd "$WORKTREE" && ./gradlew -q bootJar -x test)
 ./gradlew -q bootJar -x test
 BEFORE_JAR=$(ls "$WORKTREE"/build/libs/*.jar | grep -v plain | head -1)
 AFTER_JAR=$(ls build/libs/*.jar | grep -v plain | head -1)
@@ -134,18 +204,33 @@ docker run -d --name "$PG" --cpus=2 --memory=2g -p "127.0.0.1:$PG_PORT:5432" \
 docker run -d --name "$REDIS" -p "127.0.0.1:$REDIS_PORT:6379" redis:7.4 >/dev/null
 wait_for PostgreSQL docker exec "$PG" pg_isready -U ontime -d ontime -h 127.0.0.1
 
-echo "## 변경 전 ($BEFORE_REF): Flyway V1·V2 → 시드"
-start_app "$BEFORE_JAR" before
-psql_ < perf/fine-ledger/seed.sql | grep -E '^ *(CHARGE|PAYMENT|WAIVE) ' || true
-psql_ -c 'vacuum analyze;'
-measure before
+echo "## 시드 (변경 전 앱으로 Flyway V1·V2 적용 뒤)"
+start_app "$BEFORE_JAR" before-migrate
+psql_ < perf/fine-ledger/seed.sql > "$OUT/seed.log" 2>&1
 stop_app
+[ "$(psql_ -At -c 'select count(*) from fine_ledger')" -gt 500000 ] || { echo "시드가 기대만큼 들어가지 않았습니다: $OUT/seed.log" >&2; exit 1; }
+psql_ -c 'vacuum analyze;'
 
-echo "## 변경 후 (작업 트리): Flyway V3"
-start_app "$AFTER_JAR" after
+echo "## 변경 전 ($BEFORE_REF)"
+restart_pg
+measure before "$BEFORE_JAR"
+
+echo "## 변경 후 (작업 트리): Flyway V3 적용"
+restart_pg
+start_app "$AFTER_JAR" after-migrate
+stop_app
 psql_ -c 'analyze fine_ledger;'
 psql_ -At -c "select version || ' ' || description from flyway_schema_history order by installed_rank;"
-measure after
-stop_app
+restart_pg
+measure after "$AFTER_JAR"
 
+echo "## 단계별 중앙값 (회차 ${REPEATS}번)"
+awk -F'\t' 'NR > 1 { k = $1 "\t" $2; if (!(k in seen)) { seen[k] = 1; keys[n++] = k } }
+  END { for (i = 0; i < n; i++) print keys[i] }' "$OUT/results.tsv" | while IFS=$'\t' read -r v r; do
+  printf '  %-6s %4s회/초  처리 %s 요청/초  p50 %s  p95 %s (범위 %s)  p99 %s ms  버린 반복 %s%%  DB %s코어  앱 %s코어  k6 %s코어  DB 활성 %s\n' \
+    "$v" "$r" "$(median_of "$v" "$r" 4)" "$(median_of "$v" "$r" 5)" "$(median_of "$v" "$r" 6)" \
+    "$(awk -F'\t' -v v="$v" -v r="$r" '$1 == v && $2 == r { if (min == "" || $6 + 0 < min) min = $6 + 0; if ($6 + 0 > max) max = $6 + 0 } END { print min "~" max }' "$OUT/results.tsv")" \
+    "$(median_of "$v" "$r" 7)" "$(median_of "$v" "$r" 8)" "$(median_of "$v" "$r" 12)" \
+    "$(median_of "$v" "$r" 14)" "$(median_of "$v" "$r" 15)" "$(median_of "$v" "$r" 16)"
+done
 echo "결과 디렉터리: $OUT"
