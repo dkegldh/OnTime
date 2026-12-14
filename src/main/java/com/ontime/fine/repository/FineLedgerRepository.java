@@ -57,18 +57,33 @@ public interface FineLedgerRepository extends Repository<FineLedger, Long> {
    *
    * <p>면제 여부는 그 행을 가리키는 WAIVE 가 있는지다(CHARGE 에만 의미가 있다). CHARGE 당 WAIVE 는 하나라(부분 유니크 인덱스)
    * left join 이 행을 늘리지 않는다.
+   *
+   * <p>실행 계획 때문에 정한 모양 (#86, docs/perf/fine-ledger-index.md):
+   *
+   * <ul>
+   *   <li>WAIVE 는 원래 CHARGE 의 그룹을 복사하므로({@code FineLedger.waive}, {@code FineLedgerTest} 가
+   *       확인) {@code w.group = l.group} 이 항상 참이다. 이 조건이 있어야 그룹의 WAIVE 만 읽는다({@code
+   *       idx_fine_ledger_waive_group_ref}). 없으면 전체 WAIVE 를 처음부터 읽는다. 이 전제가 깨져 그룹이 다른 WAIVE 가 생기면,
+   *       요약은 그 CHARGE 를 면제되지 않은 것으로 세고 잔액({@link #balanceOf})은 면제를 빼므로 둘이 어긋난다.
+   *   <li>사용자 정보는 users 와 join 하지 않고 사용자별 서브쿼리로 읽는다. join 하면 플래너가 {@code GROUP BY}
+   *       정렬에 맞춰 users 를 PK 처음부터 읽는 merge join 을 골라, 사용자 id 가 큰(최근 가입한) 그룹일수록 users 전체를 읽었다.
+   * </ul>
    */
   @Query(
       """
       select new com.ontime.fine.dto.FineLedgerAggregate(
-          u.id, u.nickname, u.profileImageUrl, l.type, l.reason, m.fineRule.fineType,
+          l.user.id,
+          (select u.nickname from User u where u.id = l.user.id),
+          (select u.profileImageUrl from User u where u.id = l.user.id),
+          l.type, l.reason, m.fineRule.fineType,
           case when w.id is null then false else true end,
           count(l), sum(l.amount))
-      from FineLedger l join l.user u left join l.meeting m
+      from FineLedger l left join l.meeting m
       left join FineLedger w
         on w.refLedger = l and w.type = com.ontime.fine.domain.FineLedgerType.WAIVE
+          and w.group = l.group
       where l.group.id = :groupId
-      group by u.id, u.nickname, u.profileImageUrl, l.type, l.reason, m.fineRule.fineType,
+      group by l.user.id, l.type, l.reason, m.fineRule.fineType,
           case when w.id is null then false else true end
       """)
   List<FineLedgerAggregate> aggregateByGroupId(@Param("groupId") Long groupId);
@@ -102,6 +117,11 @@ public interface FineLedgerRepository extends Repository<FineLedger, Long> {
 
   /**
    * 그룹 원장을 id 내림차순(최신순)으로 {@code cursor} 다음부터 조회한다. {@code userId} 가 있으면 그 사용자의 행만.
+   *
+   * <p>사용자 조건은 users 쪽({@code u.id})이 아니라 원장의 외래 키 컬럼({@code fk(l.user)}, SQL 의 {@code user_id})에
+   * 건다 (#86). 준비문 일반 계획(generic plan)은 값을 모른 채 {@code (:userId is null or ...)} 를 접지 못하는데, 조건이
+   * users 에 있으면 users 전체를 읽어 해시 테이블을 만들었다. ({@code l.user.id} 로 쓰면 Hibernate 가 join 한 {@code u.id}
+   * 로 바꿔 버린다)
    */
   @Query(
       """
@@ -109,7 +129,7 @@ public interface FineLedgerRepository extends Repository<FineLedger, Long> {
           l.id, l.type, l.reason, l.amount, u.id, u.nickname, m.id, m.meetingAt, r.id, l.createdAt)
       from FineLedger l join l.user u left join l.meeting m left join l.refLedger r
       where l.group.id = :groupId
-        and (:userId is null or u.id = :userId)
+        and (:userId is null or fk(l.user) = :userId)
         and (:cursor is null or l.id < :cursor)
       order by l.id desc
       """)

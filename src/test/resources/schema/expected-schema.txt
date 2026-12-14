@@ -159,6 +159,8 @@ index public.excuse_requests_pkey CREATE UNIQUE INDEX excuse_requests_pkey ON pu
 index public.fine_ledger_pkey CREATE UNIQUE INDEX fine_ledger_pkey ON public.fine_ledger USING btree (id)
 index public.group_members_pkey CREATE UNIQUE INDEX group_members_pkey ON public.group_members USING btree (id)
 index public.idx_excuse_requests_attendance CREATE INDEX idx_excuse_requests_attendance ON public.excuse_requests USING btree (attendance_id)
+index public.idx_fine_ledger_group_id CREATE INDEX idx_fine_ledger_group_id ON public.fine_ledger USING btree (group_id, id)
+index public.idx_fine_ledger_waive_group_ref CREATE INDEX idx_fine_ledger_waive_group_ref ON public.fine_ledger USING btree (group_id, ref_ledger_id) WHERE ((type)::text = 'WAIVE'::text)
 index public.idx_group_members_user_group CREATE INDEX idx_group_members_user_group ON public.group_members USING btree (user_id, group_id)
 index public.idx_meetings_group_id CREATE INDEX idx_meetings_group_id ON public.meetings USING btree (group_id, id)
 index public.idx_meetings_status_meeting_at CREATE INDEX idx_meetings_status_meeting_at ON public.meetings USING btree (status, meeting_at)
