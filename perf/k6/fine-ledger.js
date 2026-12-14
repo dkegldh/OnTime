@@ -14,6 +14,8 @@
 //   SUMMARY_OUT  결과 JSON 경로
 // 측정 전에 30초 동안 min(RATE, 20) 회/초로 워밍업한다. 워밍업 요청은 결과에서 뺀다.
 // 측정 구간이 끝나면 진행 중인 반복을 기다리지 않고 끊는다(gracefulStop 0). 그래서 완료 요청 수 / 측정 시간 = 실제 처리량이다.
+// 끊긴 반복의 요청은 지연·실패·버린 반복 어디에도 잡히지 않는다. 그래서 끝까지 마친 반복을 iterations_done 으로 따로 세고,
+// run.sh 가 "목표 반복 − 버린 반복 − 마친 반복" 으로 끝나지 못한 반복을 계산한다.
 import http from 'k6/http';
 import crypto from 'k6/crypto';
 import encoding from 'k6/encoding';
@@ -32,6 +34,7 @@ const NAMES = ['summary', 'ledger_first', 'ledger_cursor', 'ledger_user'];
 
 // 다음 페이지가 없어 커서 요청을 건너뛴 반복 수. 시드가 바뀌어 요청 구성이 소리 없이 달라지는 것을 드러낸다.
 const cursorSkipped = new Counter('cursor_skipped');
+const iterationsDone = new Counter('iterations_done');
 
 export const options = {
   scenarios: {
@@ -55,6 +58,7 @@ export const options = {
       'checks{phase:measure}': ['rate>=0'],
       'dropped_iterations{scenario:measure}': ['count>=0'],
       'cursor_skipped{phase:measure}': ['count>=0'],
+      'iterations_done{phase:measure}': ['count>=0'],
     },
     ...NAMES.map((n) => ({ [`http_req_duration{phase:measure,name:${n}}`]: ['max>=0'] })),
   ),
@@ -123,6 +127,7 @@ export default function () {
     cursorSkipped.add(1);
   }
   get(`${base}/fine-ledger?userId=${owner}`, bearer, 'ledger_user', itemsPresent);
+  iterationsDone.add(1);
 }
 
 export function handleSummary(data) {

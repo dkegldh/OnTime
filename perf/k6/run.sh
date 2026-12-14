@@ -11,13 +11,16 @@
 #      the Docker VM is not cleared.)
 #   4. For each per-second iteration count in RATES, run REPEATS times. Each run starts a fresh app (so JIT state and step order
 #      don't carry over), warms up for 30 seconds, then measures for DURATION. One iteration is about 4 requests.
-#      The first time the median p95 of a step exceeds 1 second or the median dropped-iteration ratio exceeds 1%, that version skips the higher steps.
+#      The first time the median p95 of a step exceeds 1 second, or the median share of iterations that did not finish exceeds 1%
+#      (dropped by k6 + cut off unfinished at the end of the window), that version skips the higher steps.
 #   5. Over each measurement window, record DB container CPU (cgroup usage_usec, nr_throttled), app and k6 process CPU,
 #      and the number of active DB connections, sampled about once per second.
 #
 # The JWT signing key is regenerated on every run and is never saved. Results (per-run k6 JSON, samples, app logs, results.tsv) stay in OUT.
 #
-# Usage (from the repository root; needs Docker, k6, jq, perl):
+# Process CPU is read in macOS `ps -o time=` format ([min:]sec.xx). On Linux, use /proc/<pid>/stat instead.
+#
+# Usage (from the repository root, on macOS; needs Docker, k6, jq, perl):
 #   perf/k6/run.sh
 #   RATES="25 50" REPEATS=1 DURATION=20s perf/k6/run.sh
 set -euo pipefail
@@ -38,6 +41,7 @@ APP_PORT=18080
 WORKTREE="$OUT/before-src"
 APP_PID=
 SAMPLER_PID=
+K6_PID=
 
 [[ "$DURATION" =~ ^[0-9]+s$ ]] || { echo "DURATION 은 초 단위(예: 30s)여야 합니다: $DURATION" >&2; exit 2; }
 DURATION_S=${DURATION%s}
@@ -46,6 +50,7 @@ JWT_SECRET=$(openssl rand -hex 32)
 
 cleanup() {
   [ -n "$SAMPLER_PID" ] && kill "$SAMPLER_PID" 2>/dev/null || true
+  [ -n "$K6_PID" ] && kill "$K6_PID" 2>/dev/null || true
   [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null && wait "$APP_PID" 2>/dev/null || true
   docker rm -f "$PG" "$REDIS" >/dev/null 2>&1 || true
   git -C "$ROOT" worktree remove --force "$WORKTREE" >/dev/null 2>&1 || true
@@ -107,22 +112,24 @@ cpu_seconds() {  # ps 의 누적 CPU 시간([[시:]분:]초.xx) → 초. 프로�
 # 약 1초 간격 표본: 시각(ms) DB_usage_usec DB_nr_throttled 앱_CPU초 k6_CPU초 DB_active연결
 sample_loop() {  # $1 k6 PID
   while docker inspect "$PG" >/dev/null 2>&1 && kill -0 "$1" 2>/dev/null; do
-    local stat active
+    local t stat active
+    t=$(now_ms)
     stat=$(docker exec "$PG" cat /sys/fs/cgroup/cpu.stat | awk '$1 == "usage_usec" { u = $2 } $1 == "nr_throttled" { t = $2 } END { print u, t }')
     active=$(psql_ -At -c "select count(*) from pg_stat_activity where state = 'active' and backend_type = 'client backend' and pid <> pg_backend_pid();" 2>/dev/null || echo "")
-    echo "$(now_ms) $stat $(cpu_seconds "$APP_PID") $(cpu_seconds "$1") $active"
+    echo "$t $stat $(cpu_seconds "$APP_PID") $(cpu_seconds "$1") $active"
     sleep 1
   done
 }
 
 run_once() {  # $1 버전, $2 rate, $3 회차
-  local name="$1-rate-$2-run-$3" k6_pid
+  local name="$1-rate-$2-run-$3"
   env BASE_URL="http://127.0.0.1:$APP_PORT" JWT_SECRET="$JWT_SECRET" RATE="$2" DURATION="$DURATION" VUS="$VUS" \
     SUMMARY_OUT="$OUT/$name.json" k6 run --quiet --no-color perf/k6/fine-ledger.js > "$OUT/$name.log" 2>&1 &
-  k6_pid=$!
-  sample_loop "$k6_pid" > "$OUT/$name.samples" 2>/dev/null &
+  K6_PID=$!
+  sample_loop "$K6_PID" > "$OUT/$name.samples" 2>/dev/null &
   SAMPLER_PID=$!
-  wait "$k6_pid" || { echo "k6 실패: $OUT/$name.log" >&2; exit 1; }
+  wait "$K6_PID" || { echo "k6 실패: $OUT/$name.log" >&2; exit 1; }
+  K6_PID=
   kill "$SAMPLER_PID" 2>/dev/null || true; wait "$SAMPLER_PID" 2>/dev/null || true; SAMPLER_PID=
   record "$1" "$2" "$3" "$name"
 }
@@ -159,16 +166,27 @@ record() {  # $1 버전, $2 rate, $3 회차, $4 이름
         p("http_req_duration{phase:measure,name:summary}"; "p(95)"),
         p("http_req_duration{phase:measure,name:ledger_first}"; "p(95)"),
         p("http_req_duration{phase:measure,name:ledger_cursor}"; "p(95)"),
-        p("http_req_duration{phase:measure,name:ledger_user}"; "p(95)") ]
+        p("http_req_duration{phase:measure,name:ledger_user}"; "p(95)"),
+        # 끝나지 못한 반복(측정 끝에 끊김)과, 버린 반복까지 더한 비율(%)
+        (($rate * $dur - ($m["dropped_iterations{scenario:measure}"].values.count // 0)
+          - ($m["iterations_done{phase:measure}"].values.count // 0)) / ($rate * $dur) * 1000 | round / 10),
+        (($rate * $dur - ($m["iterations_done{phase:measure}"].values.count // 0)) / ($rate * $dur) * 1000 | round / 10) ]
     | @tsv' "$json" | tee -a "$OUT/results.tsv" | awk -F'\t' '{
-      printf "  %s %s회/초 #%s  처리 %s 요청/초, p50 %s / p95 %s / p99 %s ms, 버린 반복 %s%%, 실패 %s, check %s, DB %s코어(스로틀 %s) 앱 %s코어 k6 %s코어, DB 활성 연결 %s\n",
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15, $16 }'
+      printf "  %s %s회/초 #%s  처리 %s 요청/초, p50 %s / p95 %s / p99 %s ms, 버린 반복 %s%%, 끝나지 못한 반복 %s%%, 실패 %s, check %s, DB %s코어(스로틀 %s) 앱 %s코어 k6 %s코어, DB 활성 연결 %s\n",
+        $1, $2, $3, $4, $5, $6, $7, $8, $21, $9, $10, $12, $13, $14, $15, $16 }'
 }
 
-median_of() {  # results.tsv 에서 버전·rate 의 열 $3 중앙값
-  awk -F'\t' -v v="$1" -v r="$2" -v c="$3" '$1 == v && $2 == r { a[n++] = $c } END {
-    for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) if (a[j] + 0 < a[i] + 0) { t = a[i]; a[i] = a[j]; a[j] = t }
-    print a[int((n - 1) / 2)] }' "$OUT/results.tsv"
+# results.tsv 에서 버전·rate 의 열 $3 중앙값.
+# "-" 는 값이 없다는 뜻이다. 지연 열(5~7, 17~20)에서는 측정 구간에 완료된 요청이 없다는 뜻이라 가장 나쁜 값(무한대)으로 친다.
+# 그 밖의 열(CPU 등)에서는 표본이 모자랐다는 뜻이라, 하나라도 있으면 "-" 를 낸다.
+median_of() {
+  awk -F'\t' -v v="$1" -v r="$2" -v c="$3" '
+    $1 == v && $2 == r { x = $c; if (x == "-") { if (c >= 5 && c <= 7 || c >= 17 && c <= 20) x = 1e18; else bad = 1 } a[n++] = x + 0 }
+    END {
+      if (bad || !n) { print "-"; exit }
+      for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t }
+      m = a[int((n - 1) / 2)]; if (m >= 1e18) print "-"; else print m
+    }' "$OUT/results.tsv"
 }
 
 measure() {  # $1 버전, $2 jar
@@ -178,17 +196,17 @@ measure() {  # $1 버전, $2 jar
       run_once "$1" "$rate" "$run"
       stop_app
     done
-    local p95 dropped
-    p95=$(median_of "$1" "$rate" 6); dropped=$(median_of "$1" "$rate" 8)
-    if awk -v p="$p95" -v d="$dropped" 'BEGIN { exit !((p + 0) > 1000 || (d + 0) > 1) }'; then
-      echo "  → $1: 초당 $rate 회에서 한계를 넘어(p95 중앙값 ${p95}ms, 버린 반복 ${dropped}%) 더 높은 단계는 건너뜁니다"
+    local p95 notdone
+    p95=$(median_of "$1" "$rate" 6); notdone=$(median_of "$1" "$rate" 22)
+    if awk -v p="$p95" -v d="$notdone" 'BEGIN { exit !(p == "-" || (p + 0) > 1000 || (d + 0) > 1) }'; then
+      echo "  → $1: 초당 $rate 회에서 한계를 넘어(p95 중앙값 ${p95}ms, 마치지 못한 반복 ${notdone}%) 더 높은 단계는 건너뜁니다"
       break
     fi
   done
 }
 
 echo "결과 디렉터리: $OUT"
-printf 'version\trate\trun\treq_per_s\tp50\tp95\tp99\tdropped_pct\tfail_rate\tcheck_rate\tcursor_skipped\tdb_cores\tdb_throttled\tapp_cores\tk6_cores\tdb_active\tp95_summary\tp95_ledger_first\tp95_ledger_cursor\tp95_ledger_user\n' > "$OUT/results.tsv"
+printf 'version\trate\trun\treq_per_s\tp50\tp95\tp99\tdropped_pct\tfail_rate\tcheck_rate\tcursor_skipped\tdb_cores\tdb_throttled\tapp_cores\tk6_cores\tdb_active\tp95_summary\tp95_ledger_first\tp95_ledger_cursor\tp95_ledger_user\tunfinished_pct\tnot_done_pct\n' > "$OUT/results.tsv"
 
 echo "## 빌드"
 git -C "$ROOT" worktree add --detach "$WORKTREE" "$BEFORE_REF" >/dev/null
@@ -224,13 +242,13 @@ psql_ -At -c "select version || ' ' || description from flyway_schema_history or
 restart_pg
 measure after "$AFTER_JAR"
 
-echo "## 단계별 중앙값 (회차 ${REPEATS}번)"
+echo "## 단계별 중앙값 (회차 ${REPEATS}번, 열마다 따로 낸 중앙값)"
 awk -F'\t' 'NR > 1 { k = $1 "\t" $2; if (!(k in seen)) { seen[k] = 1; keys[n++] = k } }
   END { for (i = 0; i < n; i++) print keys[i] }' "$OUT/results.tsv" | while IFS=$'\t' read -r v r; do
-  printf '  %-6s %4s회/초  처리 %s 요청/초  p50 %s  p95 %s (범위 %s)  p99 %s ms  버린 반복 %s%%  DB %s코어  앱 %s코어  k6 %s코어  DB 활성 %s\n' \
+  printf '  %-6s %4s회/초  처리 %s 요청/초  p50 %s  p95 %s (범위 %s)  p99 %s ms  버린 반복 %s%%  끝나지 못한 반복 %s%%  DB %s코어  앱 %s코어  k6 %s코어  DB 활성 %s\n' \
     "$v" "$r" "$(median_of "$v" "$r" 4)" "$(median_of "$v" "$r" 5)" "$(median_of "$v" "$r" 6)" \
     "$(awk -F'\t' -v v="$v" -v r="$r" '$1 == v && $2 == r { if (min == "" || $6 + 0 < min) min = $6 + 0; if ($6 + 0 > max) max = $6 + 0 } END { print min "~" max }' "$OUT/results.tsv")" \
-    "$(median_of "$v" "$r" 7)" "$(median_of "$v" "$r" 8)" "$(median_of "$v" "$r" 12)" \
+    "$(median_of "$v" "$r" 7)" "$(median_of "$v" "$r" 8)" "$(median_of "$v" "$r" 21)" "$(median_of "$v" "$r" 12)" \
     "$(median_of "$v" "$r" 14)" "$(median_of "$v" "$r" 15)" "$(median_of "$v" "$r" 16)"
 done
 echo "결과 디렉터리: $OUT"
