@@ -60,6 +60,10 @@ import org.springframework.test.web.servlet.ResultActions;
  * <p>이 클래스만 {@code default_batch_fetch_size} 를 1로 둔다. 운영 설정(100)이면 행마다 지연 로딩해도 한 번에 묶여, 처음부터 행이
  * 있는 API 에서는 1행이든 5행이든 쿼리 수가 같아 fetch join·DTO 조회가 빠진 것을 알 수 없다. 늘린 데이터의 연관 엔티티(사용자, 회차)도
  * 행마다 다르게 만들어, 영속성 컨텍스트가 같은 엔티티를 한 번만 읽어 가리는 일이 없게 한다.
+ *
+ * <p>설정이 달라 다른 통합 테스트와 Spring 컨텍스트를 같이 쓰지 못하고 컨테이너가 한 벌 더 뜬다. N+1 을 가리지 않는 것이 더 중요해
+ * 감수한다. 한계: 그룹 목록의 그룹은 모두 같은 방장이 만들므로, 행마다 방장 같은 사용자 연관을 지연 로딩하게 바뀌면 잡지 못한다
+ * (지금 응답에는 사용자 정보가 없다).
  */
 @SpringBootTest
 @TestPropertySource(properties = "spring.jpa.properties.hibernate.default_batch_fetch_size=1")
