@@ -318,6 +318,10 @@ erDiagram
   - `chk_fine_ledger_ref`: WAIVE면 `ref_ledger_id` 가 있고, WAIVE가 아니면 없습니다.
   - `chk_fine_ledger_payment_amount`: PAYMENT면 `amount > 0`
   - `type`, `reason` 값 목록 (enum)
+- 조회 인덱스 (#86, `db/migration/V3__add_fine_ledger_group_indexes.sql`)
+  - `(group_id, id)` 인덱스: 벌금 요약, 원장 내역(id 내림차순 커서), 잔액 검사. 사용자 조건은 그룹 행 안에서 거릅니다.
+  - 부분 인덱스 `(group_id, ref_ledger_id) WHERE type = 'WAIVE'`: 요약에서 CHARGE 가 면제됐는지 볼 때 그 그룹의 WAIVE 만 읽습니다.
+  - 원장 53만 행에서 그룹 단위 조회가 8~23ms → 0.04~0.6ms 가 됐고, 원장 INSERT 는 약 15% 느려졌습니다. 측정 방법과 실행 계획은 `docs/perf/fine-ledger-index.md`.
 - 통합 테스트는 원장 행을 repository로 지우지 않고 `DatabaseCleaner`(테스트 전용)로 전체 테이블을 `TRUNCATE ... CASCADE` 합니다.
 
 ## API 명세
