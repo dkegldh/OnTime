@@ -141,11 +141,12 @@ record() {  # $1 버전, $2 rate, $3 회차, $4 이름
   we=$(( ws + DURATION_S * 1000 ))
   cpu=$(awk -v ws="$ws" -v we="$we" '
     NF >= 6 && $1 >= ws && $1 <= we {
+      if (n && $1 - t1 > 3000) gap = 1  # 표본 간격이 3초를 넘음(노트북 잠들기 등). 평균이 낮게 나오므로 버린다
       if (!n) { t0 = $1; u0 = $2; th0 = $3; a0 = $4; k0 = $5 }
       t1 = $1; u1 = $2; th1 = $3; a1 = $4; k1 = $5; act += $6; n++
     }
     END {
-      if (n < 2) { print "- - - - -"; exit }
+      if (n < 2 || gap) { print "- - - - -"; exit }
       sec = (t1 - t0) / 1000
       printf "%.2f %d %.2f %.2f %.1f\n", (u1 - u0) / 1e6 / sec, th1 - th0, (a1 - a0) / sec, (k1 - k0) / sec, act / n
     }' "$OUT/$4.samples")
@@ -247,7 +248,8 @@ awk -F'\t' 'NR > 1 { k = $1 "\t" $2; if (!(k in seen)) { seen[k] = 1; keys[n++] 
   END { for (i = 0; i < n; i++) print keys[i] }' "$OUT/results.tsv" | while IFS=$'\t' read -r v r; do
   printf '  %-6s %4s회/초  처리 %s 요청/초  p50 %s  p95 %s (범위 %s)  p99 %s ms  버린 반복 %s%%  끝나지 못한 반복 %s%%  DB %s코어  앱 %s코어  k6 %s코어  DB 활성 %s\n' \
     "$v" "$r" "$(median_of "$v" "$r" 4)" "$(median_of "$v" "$r" 5)" "$(median_of "$v" "$r" 6)" \
-    "$(awk -F'\t' -v v="$v" -v r="$r" '$1 == v && $2 == r { if (min == "" || $6 + 0 < min) min = $6 + 0; if ($6 + 0 > max) max = $6 + 0 } END { print min "~" max }' "$OUT/results.tsv")" \
+    "$(awk -F'\t' -v v="$v" -v r="$r" '$1 == v && $2 == r { if ($6 == "-") { none = 1; next } if (min == "" || $6 + 0 < min) min = $6 + 0; if ($6 + 0 > max) max = $6 + 0 }
+      END { print (min == "" ? "-" : min) "~" (none ? "-" : max) }' "$OUT/results.tsv")" \
     "$(median_of "$v" "$r" 7)" "$(median_of "$v" "$r" 8)" "$(median_of "$v" "$r" 21)" "$(median_of "$v" "$r" 12)" \
     "$(median_of "$v" "$r" 14)" "$(median_of "$v" "$r" 15)" "$(median_of "$v" "$r" 16)"
 done
