@@ -168,7 +168,7 @@ class MeetingGroupNextMeetingTest {
   // ---- 가장 이른 회차 ----
 
   @Test
-  @DisplayName("다음 회차는 id 순서가 아니라 약속 시각이 가장 이른 시작 전 회차이고, 시각은 UTC ISO-8601 로 준다")
+  @DisplayName("다음 회차는 id 순서가 아니라 약속 시각이 가장 이른 시작 전 회차다")
   void list_recurringGroup_nextIsEarliestByMeetingAt() throws Exception {
     // given
     RecurringGroup group = saveRecurringGroup();
@@ -177,8 +177,34 @@ class MeetingGroupNextMeetingTest {
     ResultActions result = list();
 
     // then
-    result.andExpect(jsonPath("$.items[0].nextMeetingAt").value("2026-11-30T10:00:00Z"));
     expectOnlyItemNext(result, group.meetings().get(0), FIRST);
+  }
+
+  @Test
+  @DisplayName("다음 회차의 약속 일시는 UTC ISO-8601 문자열로 준다 (19:00 KST → 10:00Z)")
+  void list_nextMeetingAt_serializedAsUtcIso8601() throws Exception {
+    // given
+    saveRecurringGroup();
+
+    // when
+    ResultActions result = list();
+
+    // then
+    result.andExpect(jsonPath("$.items[0].nextMeetingAt").value("2026-11-30T10:00:00Z"));
+  }
+
+  @Test
+  @DisplayName("한 그룹에 약속 시각이 같은 시작 전 회차가 여럿이면 id 가 작은 회차가 다음 회차다")
+  void list_sameMeetingAtTwice_nextIsSmallerId() throws Exception {
+    // given: 일회성 그룹에 같은 약속 시각의 회차를 하나 더 둔다 (meetings 에는 (group_id, meeting_at) 유니크 제약이 없다)
+    Meeting first = saveOneTimeGroup();
+    meetingRepository.save(Meeting.oneTimeOf(first.getGroup()));
+
+    // when
+    ResultActions result = list();
+
+    // then
+    expectOnlyItemNext(result, first, ONE_TIME_AT);
   }
 
   @Test
@@ -212,8 +238,11 @@ class MeetingGroupNextMeetingTest {
     RecurringGroup group = saveRecurringGroup();
     clock.setInstant(FIRST.minus(1, ChronoUnit.MICROS));
 
-    // when & then
-    expectOnlyItemNext(list(), group.meetings().get(0), FIRST);
+    // when
+    ResultActions result = list();
+
+    // then
+    expectOnlyItemNext(result, group.meetings().get(0), FIRST);
   }
 
   @Test
@@ -242,8 +271,11 @@ class MeetingGroupNextMeetingTest {
     assertThat(meetingRepository.findById(group.meetings().get(0).getId()).orElseThrow().getStatus())
         .isEqualTo(MeetingStatus.ONGOING);
 
-    // when & then
-    expectOnlyItemNext(list(), group.meetings().get(1), SECOND);
+    // when
+    ResultActions result = list();
+
+    // then
+    expectOnlyItemNext(result, group.meetings().get(1), SECOND);
   }
 
   // ---- 남은 회차 없음 ----
@@ -255,8 +287,11 @@ class MeetingGroupNextMeetingTest {
     saveOneTimeGroup();
     clock.setInstant(ONE_TIME_AT);
 
-    // when & then
-    expectOnlyItemNoNext(list());
+    // when
+    ResultActions result = list();
+
+    // then
+    expectOnlyItemNoNext(result);
   }
 
   @Test
@@ -266,8 +301,11 @@ class MeetingGroupNextMeetingTest {
     saveRecurringGroup();
     clock.setInstant(LAST);
 
-    // when & then
-    expectOnlyItemNoNext(list());
+    // when
+    ResultActions result = list();
+
+    // then
+    expectOnlyItemNoNext(result);
   }
 
   @Test
@@ -277,7 +315,10 @@ class MeetingGroupNextMeetingTest {
     RecurringGroup group = saveRecurringGroup();
     clock.setInstant(LAST.minus(1, ChronoUnit.MICROS));
 
-    // when & then
-    expectOnlyItemNext(list(), group.meetings().get(3), LAST);
+    // when
+    ResultActions result = list();
+
+    // then
+    expectOnlyItemNext(result, group.meetings().get(3), LAST);
   }
 }

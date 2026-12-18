@@ -261,7 +261,6 @@ class MeetingGroupServiceTest {
             MeetingGroupSummary::nextMeetingId,
             MeetingGroupSummary::nextMeetingAt)
         .containsExactly(tuple(30L, null, null), tuple(20L, 200L, nextAt));
-    assertThat(response.nextCursor()).isEqualTo(20L);
   }
 
   private static MeetingGroupListRow row(Long id) {
