@@ -18,8 +18,10 @@ import com.ontime.group.service.GroupMembershipReader;
 import com.ontime.meeting.domain.Attendance;
 import com.ontime.meeting.domain.AttendanceStatus;
 import com.ontime.meeting.domain.Meeting;
+import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.AttendanceResponse;
 import com.ontime.meeting.dto.MeetingDetailResponse;
+import com.ontime.meeting.dto.NextMeeting;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
 import com.ontime.user.domain.User;
@@ -29,6 +31,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -270,5 +273,41 @@ class MeetingServiceTest {
         .isInstanceOf(BusinessException.class)
         .extracting("errorCode")
         .isEqualTo(ErrorCode.INVALID_STATE);
+  }
+
+  // ---- 다음 회차 ----
+
+  @Test
+  @DisplayName("한 그룹에 약속 일시가 같은 다음 회차가 여럿이면 조회 순서와 관계없이 id 가 작은 회차를 고른다")
+  void findNextMeetings_sameMeetingAt_picksSmallerId() {
+    // given
+    Instant at = Instant.parse("2026-12-04T10:00:00Z");
+    given(meetingRepository.findNextByGroupIds(List.of(1L, 2L), MeetingStatus.SCHEDULED, NOW))
+        .willReturn(
+            List.of(
+                new NextMeeting(1L, 12L, at),
+                new NextMeeting(2L, 30L, at),
+                new NextMeeting(1L, 11L, at),
+                new NextMeeting(1L, 13L, at)));
+
+    // when
+    Map<Long, NextMeeting> result = service.findNextMeetings(List.of(1L, 2L), NOW);
+
+    // then
+    assertThat(result)
+        .containsOnly(
+            Map.entry(1L, new NextMeeting(1L, 11L, at)),
+            Map.entry(2L, new NextMeeting(2L, 30L, at)));
+  }
+
+  @Test
+  @DisplayName("그룹이 없으면 조회하지 않고 빈 결과를 준다 (빈 IN 목록 쿼리를 보내지 않음)")
+  void findNextMeetings_noGroups_returnsEmptyWithoutQuery() {
+    // when
+    Map<Long, NextMeeting> result = service.findNextMeetings(List.of(), NOW);
+
+    // then
+    assertThat(result).isEmpty();
+    verify(meetingRepository, never()).findNextByGroupIds(any(), any(), any());
   }
 }

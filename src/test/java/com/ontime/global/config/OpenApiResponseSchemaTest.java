@@ -63,7 +63,7 @@ class OpenApiResponseSchemaTest {
   /**
    * 응답 스키마별 null 가능 필드 전체. 여기 없는 응답 필드는 null 이 오지 않는다. DB 에서 null 가능한 컬럼(프로필 이미지, 일회성
    * 그룹의 종료일·요일, MONEY 그룹의 벌칙 문구, 출발·도착·처리 시각, 원장의 사유·회차·참조 행)과 계산 결과(참석 행이 없는
-   * {@code myStatus}, 마지막 페이지의 {@code nextCursor})다.
+   * {@code myStatus}, 마지막 페이지의 {@code nextCursor}, 시작 전 회차가 없는 그룹의 다음 회차)다.
    */
   private static final Map<String, Set<String>> EXPECTED_NULLABLE =
       new TreeMap<>(
@@ -85,7 +85,7 @@ class OpenApiResponseSchemaTest {
               Map.entry("InviteCodeResponse", Set.of()),
               Map.entry("MeetingDetailResponse", Set.of("penaltyText", "myStatus")),
               Map.entry("MeetingGroupResponse", Set.of("endDate", "daysOfWeek", "penaltyText")),
-              Map.entry("MeetingGroupSummary", Set.of()),
+              Map.entry("MeetingGroupSummary", Set.of("nextMeetingId", "nextMeetingAt")),
               Map.entry("MeetingSummary", Set.of("myStatus")),
               Map.entry("MemberFineSummary", Set.of("profileImageUrl")),
               Map.entry("UserResponse", Set.of("profileImageUrl"))));
@@ -404,7 +404,8 @@ class OpenApiResponseSchemaTest {
     // given: null 이 가장 많이 나오는 상태
     //   일회성 MONEY 그룹(종료일·요일·벌칙 문구 없음), 프로필 이미지 없는 사용자,
     //   방장은 참석 행 없음(myStatus), 멤버는 READY(출발·도착 시각 없음) + 사유 없는 PENDING 빠지기 신청,
-    //   회차 없는 PAYMENT 원장 행(사유·회차·참조 행 없음), 모든 목록은 한 페이지(nextCursor 없음)
+    //   회차 없는 PAYMENT 원장 행(사유·회차·참조 행 없음), 모든 목록은 한 페이지(nextCursor 없음),
+    //   회차가 없는 그룹(그룹 목록의 다음 회차 없음)
     User owner = userRepository.save(User.create("방장"));
     User member = userRepository.save(User.create("멤버"));
     MeetingGroup group =
@@ -423,6 +424,17 @@ class OpenApiResponseSchemaTest {
     Attendance attendance = attendanceRepository.save(Attendance.ready(meeting, member));
     excuseRequestRepository.save(ExcuseRequest.request(attendance, null, MutableClockConfig.NOW));
     fineLedgerRepository.save(FineLedger.payment(group, member, 1000, MutableClockConfig.NOW));
+    MeetingGroup noMeetingGroup =
+        meetingGroupRepository.save(
+            MeetingGroup.createOneTime(
+                "회차 없는 모임",
+                Place.of("강남역", LAT, LNG),
+                LocalDate.of(2026, 12, 4),
+                LocalTime.of(19, 0),
+                ArrivalRule.of(5, 60, 200),
+                FineRule.money(3000),
+                MutableClockConfig.NOW));
+    groupMemberRepository.save(GroupMember.owner(noMeetingGroup, owner));
     String groupPath = "/api/v1/meeting-groups/" + group.getId();
 
     // when

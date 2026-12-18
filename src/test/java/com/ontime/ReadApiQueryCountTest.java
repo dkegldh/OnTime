@@ -185,7 +185,7 @@ class ReadApiQueryCountTest {
    *   <li>현재 멤버 {@value #ADDED_MEMBERS}명: 첫 회차와 둘째 회차에 READY 참석. 빠지기 신청(PENDING)은 멤버마다 두 회차에 번갈아
    *   <li>지각 회차, 결석 회차: 방장과 멤버 모두 지각 도착 / 결석 → 사람마다 CHARGE 2건, PAYMENT 1건. 첫 멤버의 지각은 면제(WAIVE)
    *   <li>나간 사용자 1명: 또 다른 회차에 지각 CHARGE 를 남기고 그룹을 나감 (요약에 currentMember=false 로 나온다)
-   *   <li>방장이 방장인 그룹 2개 더 (그룹 목록)
+   *   <li>방장이 방장인 그룹 2개 더, 그룹마다 시작 전 회차 1개 (그룹 목록과 다음 회차)
    * </ul>
    *
    * <p>그래서 회차 5개, 첫 회차 참석 5명, 빠지기 신청 4건, 요약 6명(현재 5 + 나간 1), 원장 17행(사람 5명 × 3 + WAIVE 1 + 나간 사용자
@@ -225,8 +225,9 @@ class ReadApiQueryCountTest {
         group.getId(),
         former.getId());
 
-    saveGroupOwnedBy(owner);
-    saveGroupOwnedBy(owner);
+    // 그룹 목록의 다음 회차: 늘린 그룹마다 시작 전 회차를 하나씩 둔다(그룹마다 다음 회차를 따로 읽으면 쿼리가 는다).
+    meetingRepository.save(Meeting.oneTimeOf(saveGroupOwnedBy(owner)));
+    meetingRepository.save(Meeting.oneTimeOf(saveGroupOwnedBy(owner)));
   }
 
   private MeetingGroup saveGroupOwnedBy(User user) {
