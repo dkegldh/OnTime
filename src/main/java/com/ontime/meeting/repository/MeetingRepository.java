@@ -4,6 +4,7 @@ import com.ontime.group.domain.FineType;
 import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.MeetingSummary;
+import com.ontime.meeting.dto.NextMeeting;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
@@ -25,8 +26,8 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
   /**
    * 그룹의 아직 시작하지 않은 회차. "시작 전" = SCHEDULED 이고 약속 일시가 {@code now} 보다 뒤 (정각부터는 시작).
    *
-   * <p>{@link AttendanceRepository#deleteUpcoming} 의 서브쿼리, {@link #updateUpcomingRules} 와 반드시 같은 조건이어야
-   * 한다.
+   * <p>{@link AttendanceRepository#deleteUpcoming} 의 서브쿼리, {@link #updateUpcomingRules}, {@link #findNextByGroupIds}
+   * 와 반드시 같은 조건이어야 한다.
    */
   @Query(
       """
@@ -37,6 +38,31 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
       """)
   List<Meeting> findUpcoming(
       @Param("groupId") Long groupId,
+      @Param("status") MeetingStatus status,
+      @Param("now") Instant now);
+
+  /**
+   * 그룹마다 다음 회차: 시작 전 회차 중 약속 일시가 가장 이른 회차. "시작 전" 조건은 {@link #findUpcoming} 과 같다(SCHEDULED
+   * 이고 약속 일시가 {@code now} 보다 뒤). 시작 전 회차가 없는 그룹은 결과에 없다.
+   *
+   * <p>그룹 목록 한 페이지의 그룹을 한 쿼리로 읽는다(그룹마다 쿼리하지 않음). 한 그룹에 같은 약속 일시의 회차가 여럿이면 모두
+   * 돌려주므로 호출하는 쪽에서 하나를 고른다.
+   */
+  @Query(
+      """
+      select new com.ontime.meeting.dto.NextMeeting(m.group.id, m.id, m.meetingAt)
+      from Meeting m
+      where m.group.id in :groupIds
+        and m.status = :status
+        and m.meetingAt > :now
+        and m.meetingAt = (
+            select min(m2.meetingAt) from Meeting m2
+            where m2.group.id = m.group.id
+              and m2.status = :status
+              and m2.meetingAt > :now)
+      """)
+  List<NextMeeting> findNextByGroupIds(
+      @Param("groupIds") Collection<Long> groupIds,
       @Param("status") MeetingStatus status,
       @Param("now") Instant now);
 

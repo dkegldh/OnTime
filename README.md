@@ -488,7 +488,7 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 | 메서드 | 경로 | 설명 | 성공 |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/meeting-groups` ★ | 그룹 생성(일회성/정기), 요청자를 방장으로 등록 | `201` + `Location` |
-| `GET` | `/api/v1/meeting-groups?cursor=&size=` | 내가 속한 그룹 목록 (id 내림차순) | `200` |
+| `GET` | `/api/v1/meeting-groups?cursor=&size=` | 내가 속한 그룹 목록 (id 내림차순), 그룹마다 다음 회차 포함 | `200` |
 | `GET` | `/api/v1/meeting-groups/{groupId}` | 그룹 상세 | `200` |
 | `PATCH` | `/api/v1/meeting-groups/{groupId}` | 그룹 수정: 이름, 장소, 유예/결석/반경, 벌금 규칙 (방장만, 보낸 필드만) | `200` |
 | `DELETE` | `/api/v1/meeting-groups/{groupId}` | 그룹 삭제 (soft delete, 방장만) | `204` |
@@ -581,13 +581,21 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
       "placeName": "강남역 11번 출구",
       "startDate": "2026-12-04",
       "meetingTime": "19:00:00",
-      "myRole": "OWNER"
+      "myRole": "OWNER",
+      "nextMeetingId": 12,
+      "nextMeetingAt": "2026-12-04T10:00:00Z"
     }
   ],
   "nextCursor": 3,
   "hasNext": true
 }
 ```
+
+- `nextMeetingId`, `nextMeetingAt`: 그룹의 **다음 회차**입니다. 시작 전 회차(`SCHEDULED` 이고 약속 시각이 서버 시각보다 뒤) 중 약속 시각이 가장 이른 회차입니다. "시작 전" 조건은 그룹 수정의 스냅샷 반영 대상, 새 멤버의 참석 행 등록 대상과 같습니다.
+  - 약속 시각 **정각부터**는 시작한 회차라 다음 회차가 아닙니다. 스케줄러가 아직 `ONGOING` 으로 바꾸지 않았어도 서버 시각으로 판정합니다. 진행 중인 회차는 회차 목록·상세에서 봅니다.
+  - 시작 전 회차가 없으면(일회성 약속이 시작함, 정기 모임의 마지막 회차가 시작함) 둘 다 `null` 입니다.
+  - 목록 한 페이지의 그룹 전부의 다음 회차를 쿼리 하나로 읽습니다(그룹 수만큼 쿼리하지 않음).
+- 정렬은 그대로 id 내림차순입니다. 다음 회차 임박순 정렬은 커서 설계가 바뀌어 이번 범위에서 뺐습니다(#90).
 
 #### 수정 요청
 

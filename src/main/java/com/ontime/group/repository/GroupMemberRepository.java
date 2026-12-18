@@ -2,7 +2,7 @@ package com.ontime.group.repository;
 
 import com.ontime.group.domain.GroupMember;
 import com.ontime.group.dto.GroupMemberSummary;
-import com.ontime.group.dto.MeetingGroupSummary;
+import com.ontime.group.dto.MeetingGroupListRow;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Limit;
@@ -23,7 +23,7 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> 
   /** 사용자가 속한, 삭제되지 않은 그룹을 id 내림차순으로 {@code cursor} 다음부터 조회한다. */
   @Query(
       """
-      select new com.ontime.group.dto.MeetingGroupSummary(
+      select new com.ontime.group.dto.MeetingGroupListRow(
           g.id, g.name, g.type, g.place.name, g.startDate, g.meetingTime, m.role)
       from GroupMember m join m.group g
       where m.user.id = :userId
@@ -31,7 +31,7 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> 
         and (:cursor is null or g.id < :cursor)
       order by g.id desc
       """)
-  List<MeetingGroupSummary> findPageByUserId(
+  List<MeetingGroupListRow> findPageByUserId(
       @Param("userId") Long userId, @Param("cursor") Long cursor, Limit limit);
 
   /** 그룹 멤버를 참여 순(멤버 id 오름차순)으로 {@code cursor} 다음부터 조회한다. */
