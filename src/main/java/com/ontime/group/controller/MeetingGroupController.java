@@ -50,7 +50,11 @@ public class MeetingGroupController {
         .body(response);
   }
 
-  @Operation(summary = "내가 속한 그룹 목록", description = "id 내림차순 커서 페이지네이션")
+  @Operation(
+      summary = "내가 속한 그룹 목록",
+      description =
+          "id 내림차순 커서 페이지네이션. 항목마다 다음 회차(시작 전 회차 중 약속 시각이 가장 이른 회차)의 id 와 약속 일시를"
+              + " 담고, 시작 전 회차가 없으면 null 입니다.")
   @GetMapping
   public CursorResponse<MeetingGroupSummary> list(
       @Parameter(hidden = true) @LoginUser Long userId,

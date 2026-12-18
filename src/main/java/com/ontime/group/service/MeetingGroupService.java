@@ -6,17 +6,20 @@ import com.ontime.global.error.ErrorCode;
 import com.ontime.group.domain.GroupMember;
 import com.ontime.group.domain.MeetingGroup;
 import com.ontime.group.dto.CreateMeetingGroupRequest;
+import com.ontime.group.dto.MeetingGroupListRow;
 import com.ontime.group.dto.MeetingGroupResponse;
 import com.ontime.group.dto.MeetingGroupSummary;
 import com.ontime.group.dto.UpdateMeetingGroupRequest;
 import com.ontime.group.repository.GroupMemberRepository;
 import com.ontime.group.repository.MeetingGroupRepository;
+import com.ontime.meeting.dto.NextMeeting;
 import com.ontime.meeting.service.MeetingService;
 import com.ontime.user.domain.User;
 import com.ontime.user.service.UserService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
@@ -75,10 +78,26 @@ public class MeetingGroupService {
     return MeetingGroupResponse.of(owner);
   }
 
+  /**
+   * 내가 속한 그룹 목록. 항목마다 다음 회차(시작 전 회차 중 가장 이른 회차)를 붙인다.
+   *
+   * <p>다음 회차는 페이지의 그룹 전부를 한 쿼리로 읽는다(그룹마다 쿼리하지 않음). "시작 전"은 요청의 서버 시각 하나로 판정한다.
+   */
   public CursorResponse<MeetingGroupSummary> list(Long userId, Long cursor, int size) {
-    List<MeetingGroupSummary> fetched =
-        groupMemberRepository.findPageByUserId(userId, cursor, Limit.of(size + 1));
-    return CursorResponse.of(fetched, size, MeetingGroupSummary::id);
+    Instant now = Instant.now(clock);
+    CursorResponse<MeetingGroupListRow> page =
+        CursorResponse.of(
+            groupMemberRepository.findPageByUserId(userId, cursor, Limit.of(size + 1)),
+            size,
+            MeetingGroupListRow::id);
+    Map<Long, NextMeeting> nextMeetings =
+        meetingService.findNextMeetings(
+            page.items().stream().map(MeetingGroupListRow::id).toList(), now);
+    List<MeetingGroupSummary> items =
+        page.items().stream()
+            .map(row -> MeetingGroupSummary.of(row, nextMeetings.get(row.id())))
+            .toList();
+    return new CursorResponse<>(items, page.nextCursor(), page.hasNext());
   }
 
   public MeetingGroupResponse get(Long userId, Long groupId) {

@@ -2,6 +2,7 @@ package com.ontime.group.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -22,11 +23,13 @@ import com.ontime.group.domain.MeetingGroup;
 import com.ontime.group.domain.Place;
 import com.ontime.group.domain.Weekday;
 import com.ontime.group.dto.CreateMeetingGroupRequest;
+import com.ontime.group.dto.MeetingGroupListRow;
 import com.ontime.group.dto.MeetingGroupResponse;
 import com.ontime.group.dto.MeetingGroupSummary;
 import com.ontime.group.dto.UpdateMeetingGroupRequest;
 import com.ontime.group.repository.GroupMemberRepository;
 import com.ontime.group.repository.MeetingGroupRepository;
+import com.ontime.meeting.dto.NextMeeting;
 import com.ontime.meeting.service.MeetingService;
 import com.ontime.user.domain.User;
 import com.ontime.user.service.UserService;
@@ -36,6 +39,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -208,7 +212,8 @@ class MeetingGroupServiceTest {
   void list_moreThanSize_returnsNextCursorOfLastItem() {
     // given
     given(groupMemberRepository.findPageByUserId(USER_ID, null, Limit.of(3)))
-        .willReturn(List.of(summary(30L), summary(20L), summary(10L)));
+        .willReturn(List.of(row(30L), row(20L), row(10L)));
+    given(meetingService.findNextMeetings(List.of(30L, 20L), NOW)).willReturn(Map.of());
 
     // when
     CursorResponse<MeetingGroupSummary> response = service.list(USER_ID, null, 2);
@@ -224,7 +229,8 @@ class MeetingGroupServiceTest {
   void list_exactlySize_isLastPage() {
     // given
     given(groupMemberRepository.findPageByUserId(USER_ID, 50L, Limit.of(3)))
-        .willReturn(List.of(summary(30L), summary(20L)));
+        .willReturn(List.of(row(30L), row(20L)));
+    given(meetingService.findNextMeetings(List.of(30L, 20L), NOW)).willReturn(Map.of());
 
     // when
     CursorResponse<MeetingGroupSummary> response = service.list(USER_ID, 50L, 2);
@@ -235,8 +241,30 @@ class MeetingGroupServiceTest {
     assertThat(response.nextCursor()).isNull();
   }
 
-  private static MeetingGroupSummary summary(Long id) {
-    return new MeetingGroupSummary(
+  @Test
+  @DisplayName("목록 항목마다 그 그룹의 다음 회차를 붙이고, 다음 회차가 없는 그룹은 null 이다")
+  void list_attachesNextMeetingPerGroup_nullWhenNone() {
+    // given: 다음 페이지용으로 더 읽은 10번 그룹은 다음 회차 조회에 넘기지 않는다
+    Instant nextAt = Instant.parse("2026-12-04T10:00:00Z");
+    given(groupMemberRepository.findPageByUserId(USER_ID, null, Limit.of(3)))
+        .willReturn(List.of(row(30L), row(20L), row(10L)));
+    given(meetingService.findNextMeetings(List.of(30L, 20L), NOW))
+        .willReturn(Map.of(20L, new NextMeeting(20L, 200L, nextAt)));
+
+    // when
+    CursorResponse<MeetingGroupSummary> response = service.list(USER_ID, null, 2);
+
+    // then
+    assertThat(response.items())
+        .extracting(
+            MeetingGroupSummary::id,
+            MeetingGroupSummary::nextMeetingId,
+            MeetingGroupSummary::nextMeetingAt)
+        .containsExactly(tuple(30L, null, null), tuple(20L, 200L, nextAt));
+  }
+
+  private static MeetingGroupListRow row(Long id) {
+    return new MeetingGroupListRow(
         id, "모임", GroupType.ONE_TIME, "강남역", LocalDate.of(2026, 12, 4), LocalTime.of(19, 0),
         GroupRole.OWNER);
   }

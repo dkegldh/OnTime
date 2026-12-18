@@ -15,12 +15,17 @@ import com.ontime.meeting.dto.ArriveRequest;
 import com.ontime.meeting.dto.AttendanceResponse;
 import com.ontime.meeting.dto.MeetingDetailResponse;
 import com.ontime.meeting.dto.MeetingSummary;
+import com.ontime.meeting.dto.NextMeeting;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
 import com.ontime.user.domain.User;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
@@ -119,6 +124,24 @@ public class MeetingService {
   public boolean hasMeetingInProgress(Long groupId, Instant now) {
     return meetingRepository.existsInProgress(
         groupId, MeetingStatus.ONGOING, MeetingStatus.SCHEDULED, now);
+  }
+
+  /**
+   * 그룹마다 다음 회차(시작 전 회차 중 약속 일시가 가장 이른 회차)를 그룹 id 로 찾는다. 시작 전 회차가 없는 그룹은 결과에 없다.
+   * group 서비스가 그룹 목록 한 페이지의 그룹을 한 번에 넘긴다.
+   *
+   * <p>약속 일시가 같은 회차가 여럿이면 id 가 작은(먼저 만든) 회차를 고른다.
+   */
+  public Map<Long, NextMeeting> findNextMeetings(Collection<Long> groupIds, Instant now) {
+    if (groupIds.isEmpty()) {
+      return Map.of();
+    }
+    return meetingRepository.findNextByGroupIds(groupIds, MeetingStatus.SCHEDULED, now).stream()
+        .collect(
+            Collectors.toMap(
+                NextMeeting::groupId,
+                Function.identity(),
+                (a, b) -> a.meetingId() <= b.meetingId() ? a : b));
   }
 
   /** 그룹의 회차 목록. 그룹이 없거나 삭제됐으면 {@code GROUP_NOT_FOUND}, 멤버가 아니면 {@code NOT_GROUP_MEMBER}. */
