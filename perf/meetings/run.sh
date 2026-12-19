@@ -2,7 +2,8 @@
 # 그룹 목록의 다음 회차 쿼리 전후 측정 (#93). 결과 정리는 docs/perf/meetings-next-meeting.md.
 #
 # 버리는 PostgreSQL 18 컨테이너를 띄워 V1~V3 마이그레이션과 시드를 넣고,
-#   1) 지금 인덱스로: 다음 회차 쿼리 변경 전·후(explain.sql), 나머지 회차 쿼리 4개(explain-others.sql)
+#   1) 지금 인덱스로: 다음 회차 쿼리 변경 전·후(explain.sql), 나머지 회차 쿼리 4개(explain-others.sql),
+#      ANALYZE 를 15번 다시 돌리며 다음 회차 쿼리의 실행 계획이 바뀌는지(plan-stability.sql)
 #   2) 검토한 대안: 인덱스 (group_id, status, meeting_at) 를 넣고 같은 측정, 그리고 회차 쓰기 비용 전후
 # 를 잰다. 대안 인덱스는 이득이 작아 넣지 않았다(마이그레이션 없음). 이 스크립트 안에서만 만든다.
 # 같은 측정을 7번 돌려 실행 시간(Execution Time)의 중앙값을 낸다. 로컬 DB(docker compose)는 건드리지 않는다.
@@ -92,8 +93,22 @@ run_all() {
   done
 }
 
+# ANALYZE 표본이 바뀔 때마다 변경 전·후 쿼리의 실행 시간과 서브쿼리가 쓴 인덱스(S: status·meeting_at, G: 그룹)를 한 줄씩 출력한다.
+plan_stability() {
+  for i in $(seq 15); do
+    psql_ -c 'analyze meetings;'
+    psql_ < "$DIR/plan-stability.sql" | awk -v i="$i" '
+      /^==== / { q = substr($0, 6); idx[q] = "G" }
+      /on meetings m[12]_0/ && /idx_meetings_status_meeting_at/ { idx[q] = "S" }
+      /Execution Time/ { t[q] = $3 }
+      END { printf "  #%-2d 변경 전 %9.3f ms (%s)   변경 후 %7.3f ms (%s)\n", i, t["변경 전"], idx["변경 전"], t["변경 후"], idx["변경 후"] }'
+  done
+}
+
 echo "## 1) 지금 인덱스"
 run_all
+echo "## 실행 계획 안정성 (ANALYZE 15회)"
+plan_stability
 echo "## 지금 인덱스의 회차 쓰기 비용"
 write_cost
 # 롤백한 쓰기가 남긴 죽은 행을 치워, 인덱스 크기와 이후 측정에 섞이지 않게 한다

@@ -21,6 +21,7 @@ import com.ontime.group.repository.MeetingGroupRepository;
 import com.ontime.meeting.domain.Attendance;
 import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
+import com.ontime.meeting.dto.NextMeeting;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
 import com.ontime.meeting.service.AttendanceDeadlineService;
@@ -244,6 +245,23 @@ class MeetingGroupNextMeetingTest {
         .andExpect(jsonPath("$.items[1].id").value(recurring.groupId()))
         .andExpect(jsonPath("$.items[1].nextMeetingId").value(recurring.meetings().get(0).getId()))
         .andExpect(jsonPath("$.items[1].nextMeetingAt").value(FIRST.toString()));
+  }
+
+  @Test
+  @DisplayName("다음 회차 조회는 넘긴 그룹의 회차만 돌려준다 (페이지 밖 그룹까지 읽지 않음)")
+  void findNextByGroupIds_onlyRequestedGroups_returnsThoseOnly() {
+    // given: 시작 전 회차가 있는 그룹 2개 중 일회성 그룹만 넘긴다
+    saveRecurringGroup();
+    Meeting oneTime = saveOneTimeGroup();
+    Long oneTimeGroupId = oneTime.getGroup().getId();
+
+    // when
+    List<NextMeeting> result =
+        meetingRepository.findNextByGroupIds(
+            List.of(oneTimeGroupId), MeetingStatus.SCHEDULED, MutableClockConfig.NOW);
+
+    // then
+    assertThat(result).containsExactly(new NextMeeting(oneTimeGroupId, oneTime.getId(), ONE_TIME_AT));
   }
 
   // ---- 시작 경계 ----
