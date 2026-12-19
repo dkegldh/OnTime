@@ -3,7 +3,8 @@
 #
 # 버리는 PostgreSQL 18 컨테이너를 띄워 V1~V3 마이그레이션과 시드를 넣고,
 #   1) 지금 인덱스로: 다음 회차 쿼리 변경 전·후(explain.sql), 나머지 회차 쿼리 4개(explain-others.sql),
-#      ANALYZE 를 15번 다시 돌리며 다음 회차 쿼리의 실행 계획이 바뀌는지(plan-stability.sql)
+#      ANALYZE 를 15번 다시 돌리며 다음 회차 쿼리의 실행 계획이 바뀌는지(plan-stability.sql),
+#      그룹 인덱스가 없을 때 변경 후 쿼리의 최악 계획(worst-plan.sql)
 #   2) 검토한 대안: 인덱스 (group_id, status, meeting_at) 를 넣고 같은 측정, 그리고 회차 쓰기 비용 전후
 # 를 잰다. 대안 인덱스는 이득이 작아 넣지 않았다(마이그레이션 없음). 이 스크립트 안에서만 만든다.
 # 같은 측정을 7번 돌려 실행 시간(Execution Time)의 중앙값을 낸다. 로컬 DB(docker compose)는 건드리지 않는다.
@@ -93,15 +94,29 @@ run_all() {
   done
 }
 
-# ANALYZE 표본이 바뀔 때마다 변경 전·후 쿼리의 실행 시간과 서브쿼리가 쓴 인덱스(S: status·meeting_at, G: 그룹)를 한 줄씩 출력한다.
+# ANALYZE 표본이 바뀔 때마다 변경 전·후 쿼리의 실행 시간과 서브쿼리가 쓴 인덱스를 한 줄씩 출력한다.
+#   S: (status, meeting_at) 인덱스, G: 그룹 인덱스 (group_id, id), ?: 둘 다 아님
+# 서브쿼리 구간은 변경 전이 SubPlan 노드 아래, 변경 후가 Limit 노드 아래다. 그 구간에서 처음 나온 인덱스 이름으로 판별한다.
 plan_stability() {
   for i in $(seq 15); do
     psql_ -c 'analyze meetings;'
     psql_ < "$DIR/plan-stability.sql" | awk -v i="$i" '
-      /^==== / { q = substr($0, 6); idx[q] = "G" }
-      /on meetings m[12]_0/ && /idx_meetings_status_meeting_at/ { idx[q] = "S" }
+      /^==== / { q = substr($0, 6); insub = 0; found = 0; idx[q] = "?"; next }
+      # 노드 줄만 본다(바깥 Filter 줄의 "(SubPlan 2)" 는 서브쿼리 구간이 아니다)
+      /^ *SubPlan [0-9]/ || /Limit \(/ { insub = 1 }
+      insub && !found && /idx_meetings_status_meeting_at/ { idx[q] = "S"; found = 1 }
+      insub && !found && /idx_meetings_group_id/ { idx[q] = "G"; found = 1 }
       /Execution Time/ { t[q] = $3 }
       END { printf "  #%-2d 변경 전 %9.3f ms (%s)   변경 후 %7.3f ms (%s)\n", i, t["변경 전"], idx["변경 전"], t["변경 후"], idx["변경 후"] }'
+  done
+}
+
+# 변경 후 쿼리의 최악 계획(worst-plan.sql): 그룹 인덱스가 없어 (status, meeting_at) 인덱스를 약속 시각 순으로 읽는 경우(3회).
+worst_plan() {
+  for _ in 1 2 3; do
+    psql_ < "$DIR/worst-plan.sql" | awk '
+      /idx_meetings_status_meeting_at|idx_meetings_group_id/ && scan == "" { s = $0; sub(/^ *(->  )?/, "", s); sub(/ \(actual.*/, "", s); scan = s }
+      /Execution Time/ { printf "  %8.3f ms   %s\n", $3, scan }'
   done
 }
 
@@ -109,6 +124,8 @@ echo "## 1) 지금 인덱스"
 run_all
 echo "## 실행 계획 안정성 (ANALYZE 15회)"
 plan_stability
+echo "## 변경 후 쿼리의 최악 계획 (그룹 인덱스 없음, 3회)"
+worst_plan
 echo "## 지금 인덱스의 회차 쓰기 비용"
 write_cost
 # 롤백한 쓰기가 남긴 죽은 행을 치워, 인덱스 크기와 이후 측정에 섞이지 않게 한다
