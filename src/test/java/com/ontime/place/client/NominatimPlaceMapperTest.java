@@ -165,14 +165,15 @@ class NominatimPlaceMapperTest {
   }
 
   @ParameterizedTest(name = "위도 {0}, 경도 {1}")
-  @CsvSource({"-90, 180", "90, -180"})
+  @CsvSource({"-90, 180, -90.0, 180.0", "90, -180, 90.0, -180.0"})
   @DisplayName("좌표 범위의 끝값(위도 ±90, 경도 ±180)은 받는다")
-  void toPlace_coordinateBounds_accepted(String lat, String lon) {
+  void toPlace_coordinateBounds_accepted(
+      String lat, String lon, double expectedLat, double expectedLon) {
     // given
     NominatimPlace place = new NominatimPlace("끝", null, lat, lon, null);
 
     // when, then
     assertThat(NominatimPlaceMapper.toPlace(place))
-        .contains(new PlaceResponse("끝", null, Double.parseDouble(lat), Double.parseDouble(lon)));
+        .contains(new PlaceResponse("끝", null, expectedLat, expectedLon));
   }
 }

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 import com.ontime.TestcontainersConfiguration;
 import com.ontime.global.error.BusinessException;
@@ -25,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -163,11 +165,32 @@ class NominatimRateLimiterTest {
   @DisplayName("Redis 를 쓸 수 없으면 기다리지 않고 503 PLACE_SEARCH_UNAVAILABLE 이다 (fail-closed)")
   void acquire_redisFailure_unavailable() {
     // given
-    StringRedisTemplate brokenRedis = mock(StringRedisTemplate.class);
-    given(brokenRedis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+    // 엄격한 stub: 실제 호출 인자와 맞지 않으면 PotentialStubbingProblem 으로 실패한다 (null 반환 경로로 새지 않음)
+    StringRedisTemplate brokenRedis =
+        mock(StringRedisTemplate.class, withSettings().strictness(Strictness.STRICT_STUBS));
+    given(brokenRedis.execute(any(RedisScript.class), anyList(), any(), any(), any()))
         .willThrow(new RedisConnectionFailureException("down"));
     NominatimRateLimiter limiter =
         new NominatimRateLimiter(brokenRedis, clock, sleeps::add, properties);
+
+    // when, then
+    assertThatThrownBy(limiter::acquire)
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
+    assertThat(sleeps).isEmpty();
+  }
+
+  @Test
+  @DisplayName("스크립트 결과가 없으면(null) 기다리지 않고 503 PLACE_SEARCH_UNAVAILABLE 이다")
+  void acquire_scriptReturnsNull_unavailable() {
+    // given
+    StringRedisTemplate nullRedis =
+        mock(StringRedisTemplate.class, withSettings().strictness(Strictness.STRICT_STUBS));
+    given(nullRedis.execute(any(RedisScript.class), anyList(), any(), any(), any()))
+        .willReturn(null);
+    NominatimRateLimiter limiter =
+        new NominatimRateLimiter(nullRedis, clock, sleeps::add, properties);
 
     // when, then
     assertThatThrownBy(limiter::acquire)
