@@ -20,6 +20,8 @@ import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.ExcuseRequestRepository;
 import com.ontime.meeting.repository.MeetingRepository;
+import com.ontime.place.dto.PlaceResponse;
+import com.ontime.place.service.PlaceSearchCache;
 import com.ontime.support.DatabaseCleaner;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
@@ -63,7 +65,7 @@ class OpenApiResponseSchemaTest {
   /**
    * 응답 스키마별 null 가능 필드 전체. 여기 없는 응답 필드는 null 이 오지 않는다. DB 에서 null 가능한 컬럼(프로필 이미지, 일회성
    * 그룹의 종료일·요일, MONEY 그룹의 벌칙 문구, 출발·도착·처리 시각, 원장의 사유·회차·참조 행)과 계산 결과(참석 행이 없는
-   * {@code myStatus}, 마지막 페이지의 {@code nextCursor}, 시작 전 회차가 없는 그룹의 다음 회차)다.
+   * {@code myStatus}, 마지막 페이지의 {@code nextCursor}, 시작 전 회차가 없는 그룹의 다음 회차)와 외부 제공자가 주지 않은 값(장소 주소)이다.
    */
   private static final Map<String, Set<String>> EXPECTED_NULLABLE =
       new TreeMap<>(
@@ -88,6 +90,8 @@ class OpenApiResponseSchemaTest {
               Map.entry("MeetingGroupSummary", Set.of("nextMeetingId", "nextMeetingAt")),
               Map.entry("MeetingSummary", Set.of("myStatus")),
               Map.entry("MemberFineSummary", Set.of("profileImageUrl")),
+              Map.entry("PlaceResponse", Set.of("address")),
+              Map.entry("PlaceSearchResponse", Set.of()),
               Map.entry("UserResponse", Set.of("profileImageUrl"))));
 
   /** 요청 본문 스키마. Bean Validation 으로 필수 여부가 정해지고 이 표시의 대상이 아니다. */
@@ -119,6 +123,7 @@ class OpenApiResponseSchemaTest {
   @Autowired private AttendanceRepository attendanceRepository;
   @Autowired private ExcuseRequestRepository excuseRequestRepository;
   @Autowired private FineLedgerRepository fineLedgerRepository;
+  @Autowired private PlaceSearchCache placeSearchCache;
 
   private JsonNode apiDocs;
 
@@ -405,7 +410,7 @@ class OpenApiResponseSchemaTest {
     //   일회성 MONEY 그룹(종료일·요일·벌칙 문구 없음), 프로필 이미지 없는 사용자,
     //   방장은 참석 행 없음(myStatus), 멤버는 READY(출발·도착 시각 없음) + 사유 없는 PENDING 빠지기 신청,
     //   회차 없는 PAYMENT 원장 행(사유·회차·참조 행 없음), 모든 목록은 한 페이지(nextCursor 없음),
-    //   회차가 없는 그룹(그룹 목록의 다음 회차 없음)
+    //   회차가 없는 그룹(그룹 목록의 다음 회차 없음), 주소가 없는 장소 검색 결과(외부를 부르지 않도록 캐시에 넣어 둠)
     User owner = userRepository.save(User.create("방장"));
     User member = userRepository.save(User.create("멤버"));
     MeetingGroup group =
@@ -436,6 +441,7 @@ class OpenApiResponseSchemaTest {
                 MutableClockConfig.NOW));
     groupMemberRepository.save(GroupMember.owner(noMeetingGroup, owner));
     String groupPath = "/api/v1/meeting-groups/" + group.getId();
+    placeSearchCache.put("gangnam", List.of(new PlaceResponse("강남역", null, LAT, LNG)));
 
     // when
     Set<String> nulls = new TreeSet<>();
@@ -455,6 +461,7 @@ class OpenApiResponseSchemaTest {
     collectNulls(getJson(groupPath + "/fine-summary", owner), "FineSummaryResponse", nulls);
     collectNulls(
         getJson(groupPath + "/fine-ledger", owner), "CursorResponseFineLedgerItem", nulls);
+    collectNulls(getJson("/api/v1/places?query=gangnam", owner), "PlaceSearchResponse", nulls);
 
     // then
     assertThat(nulls).isEqualTo(flatten(EXPECTED_NULLABLE));
