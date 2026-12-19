@@ -641,6 +641,47 @@ Set-Cookie: refresh_token=...; Path=/api/v1/auth; Max-Age=1209600; HttpOnly; Sam
 
 검사 순서는 (요청 형식의 `VALIDATION_FAILED` →) `GROUP_NOT_FOUND` → `NOT_GROUP_MEMBER` → `OWNER_ONLY` (→ 수정은 바뀐 뒤 규칙의 `VALIDATION_FAILED`, 삭제는 `GROUP_HAS_ONGOING_MEETING`) 입니다. 거절된 요청은 그룹을 바꾸지 않습니다.
 
+### 장소 검색
+
+| 메서드 | 경로 | 설명 | 성공 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/places?query=&size=` | 그룹 생성·수정에서 고를 약속 장소 검색 (로그인 필요) | `200` |
+
+- 백엔드가 외부 검색 제공자를 대신 부르고 결과를 아래 형식으로 돌려줍니다. 첫 제공자는 OpenStreetMap 검색(Nominatim, 국내만)입니다. 제공자를 바꿔도(도로명주소 API 등) 응답 형식은 같습니다.
+  - 카카오 로컬 API 는 결과 좌표 저장을 허용하지 않아 쓰지 않습니다. 고른 장소의 좌표는 그룹에 저장해 도착 판정에 쓰기 때문입니다. OpenStreetMap 데이터(ODbL)는 출처를 표시하면 저장할 수 있습니다.
+- `query`: 앞뒤 공백을 지우고 안쪽 연속 공백을 한 칸으로 줄인 뒤 1~100자(이모지 1개 = 1자). `size`: 1~10, 기본 10.
+- 결과가 없으면 에러가 아니라 빈 `items` 입니다.
+- **프론트는 검색 버튼·엔터에서만 부릅니다.** Nominatim 이용 정책이 글자를 칠 때마다 부르는 자동완성을 금지합니다.
+- **`attribution` 을 검색 결과 근처에 그대로 표시합니다.** 제공자별 출처 문구라 제공자가 바뀌면 값도 바뀝니다.
+- Nominatim 이용 정책(https://operations.osmfoundation.org/policies/nominatim/)을 서버에서 지킵니다.
+  - User-Agent `OnTime/<버전> (+https://github.com/dkegldh/OnTime)`. 환경 변수 `OSM_CONTACT_EMAIL` 이 있으면 `email` 파라미터로 연락 메일을 함께 보냅니다(없으면 보내지 않음, 저장소에 적지 않음).
+  - 호출은 서버 전체(모든 인스턴스)에서 초당 1회입니다. Redis 키 `place-search:nominatim:next-slot` 에 다음 호출 가능 시각을 두고 Lua 스크립트로 순서를 잡습니다. 앞 요청 때문에 기다려야 하면 최대 2초까지 기다렸다 부르고(정확히 2초 포함), 더 기다려야 하면 부르지 않고 `503` 입니다.
+  - 같은 검색어(정규화한 `query`)의 결과는 Redis `place-search:result:{검색어}` 에 24시간 보관해 다시 부르지 않습니다. 결과가 없는 검색어도 보관하고, 실패는 보관하지 않습니다. 제공자에는 항상 10개를 요청해 보관하고 응답에서 `size` 개로 자릅니다.
+  - 시간 제한: 연결 2초, 응답 5초.
+- Redis 를 쓸 수 없으면 캐시도 호출 제한도 쓸 수 없으므로 부르지 않고 `503` 입니다(fail-closed).
+
+#### 응답
+
+```json
+{
+  "items": [
+    { "name": "강남역", "address": "서울특별시 강남구 강남대로", "latitude": 37.5002304, "longitude": 127.0268054 }
+  ],
+  "attribution": "© OpenStreetMap contributors"
+}
+```
+
+- `name`: 장소 이름. 제공자가 이름을 주지 않으면 주소의 첫 부분
+- `address`: 한국식 순서의 짧은 주소. 시·도, 시, 군, 구 다음에 도로명(+ 건물 번호), 도로명이 없으면 동·읍·면. 우편번호·나라는 넣지 않습니다. 적을 것이 없으면 `null`
+- `latitude`, `longitude`: WGS84. 좌표가 없거나 범위 밖인 결과는 뺍니다
+
+#### 에러
+
+| 코드 | 상태 | 언제 |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | `query` 없음, 정규화 뒤 비었거나 100자 초과(문구 `검색어를 1~100자로 입력해 주세요.`), `size` 가 1~10 밖이거나 숫자가 아님 |
+| `PLACE_SEARCH_UNAVAILABLE` | 503 | 외부 검색 실패(연결 실패, 시간 초과, 2xx 가 아닌 응답, 읽을 수 없는 본문), 2초 넘게 기다려야 함, Redis 를 쓸 수 없음. 문구 `지금은 장소를 검색할 수 없어요. 잠시 후 다시 시도해 주세요.` |
+
 ### 그룹 참여
 
 | 메서드 | 경로 | 설명 | 성공 |
