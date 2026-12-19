@@ -47,6 +47,8 @@ public enum ErrorCode {
       HttpStatus.CONTENT_TOO_LARGE, "Idempotency-Key 를 붙인 요청의 본문은 64KB 를 넘을 수 없어요."),
   IDEMPOTENCY_UNAVAILABLE(
       HttpStatus.SERVICE_UNAVAILABLE, "지금은 요청을 처리할 수 없어요. 잠시 후 다시 시도해 주세요."),
+  PLACE_SEARCH_UNAVAILABLE(
+      HttpStatus.SERVICE_UNAVAILABLE, "지금은 장소를 검색할 수 없어요. 잠시 후 다시 시도해 주세요."),
   INVITE_CODE_EXPIRED(HttpStatus.BAD_REQUEST, "만료된 초대 코드예요. 새 코드를 받아 주세요."),
   OWNER_CANNOT_LEAVE(HttpStatus.CONFLICT, "방장은 그룹을 나갈 수 없어요. 그룹을 삭제해 주세요.");
 

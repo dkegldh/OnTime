@@ -22,6 +22,20 @@ ontime:
     enabled: true
     # 실행 주기 ontime.scheduler.cron 은 적지 않는다. 기본값(매분 0초)은 AttendanceDeadlineScheduler 한 곳에만 둔다.
     # "-" 면 스케줄러 빈은 두되 자동 실행하지 않는다(잠금 테스트용). 운영에서 "-" 를 주면 지각/결석 처리가 멈춘다.
+  place-search:
+    # 같은 검색어 결과를 Redis 에 보관하는 시간 (Nominatim 정책: 결과를 캐시할 것)
+    cache-ttl: 24h
+    nominatim:
+      base-url: https://nominatim.openstreetmap.org
+      # 앱을 알아볼 수 있는 User-Agent (정책상 필수). 버전을 올리면 함께 바꾼다.
+      user-agent: "OnTime/0.0.1 (+https://github.com/dkegldh/OnTime)"
+      # 운영자가 연락할 메일. 비어 있으면 보내지 않는다. 저장소에는 적지 않는다.
+      contact-email: ${OSM_CONTACT_EMAIL:}
+      connect-timeout: 2s
+      read-timeout: 5s
+      # 서버 전체 요청 간격(정책: 초당 1회)과, 앞 요청 때문에 기다릴 수 있는 최대 시간(넘으면 503)
+      min-interval: 1s
+      max-wait: 2s
 
 jwt:
   # HS256 서명 키. UTF-8 32바이트(256비트) 이상이어야 하고, 없거나 짧으면 애플리케이션이 뜨지 않는다.
