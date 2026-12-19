@@ -42,24 +42,27 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long> {
       @Param("now") Instant now);
 
   /**
-   * 그룹마다 다음 회차: 시작 전 회차 중 약속 일시가 가장 이른 회차. "시작 전" 조건은 {@link #findUpcoming} 과 같다(SCHEDULED
-   * 이고 약속 일시가 {@code now} 보다 뒤). 시작 전 회차가 없는 그룹은 결과에 없다.
+   * 그룹마다 다음 회차: 시작 전 회차 중 약속 일시가 가장 이른 회차. 약속 일시가 같으면 id 가 작은(먼저 만든) 회차다. "시작 전"
+   * 조건은 {@link #findUpcoming} 과 같다(SCHEDULED 이고 약속 일시가 {@code now} 보다 뒤). 시작 전 회차가 없는 그룹은 결과에
+   * 없고, 그룹마다 많아야 한 행이다.
    *
-   * <p>그룹 목록 한 페이지의 그룹을 한 쿼리로 읽는다(그룹마다 쿼리하지 않음). 한 그룹에 같은 약속 일시의 회차가 여럿이면 모두
-   * 돌려주므로 호출하는 쪽에서 하나를 고른다.
+   * <p>그룹 목록 한 페이지의 그룹을 한 쿼리로 읽는다. 그룹마다 LATERAL 서브쿼리로 회차 1개만 찾는다(그룹당 한 번 실행). 바깥에서
+   * 시작 전 회차를 모두 읽고 행마다 {@code min(meetingAt)} 상관 서브쿼리를 돌리면, 서브쿼리가 시작 전 회차 수만큼 실행되어
+   * 그룹 50개에 약 5초가 걸렸다(#93, docs/perf/meetings-next-meeting.md).
    */
   @Query(
       """
-      select new com.ontime.meeting.dto.NextMeeting(m.group.id, m.id, m.meetingAt)
-      from Meeting m
-      where m.group.id in :groupIds
-        and m.status = :status
-        and m.meetingAt > :now
-        and m.meetingAt = (
-            select min(m2.meetingAt) from Meeting m2
-            where m2.group.id = m.group.id
-              and m2.status = :status
-              and m2.meetingAt > :now)
+      select new com.ontime.meeting.dto.NextMeeting(g.id, n.id, n.meetingAt)
+      from MeetingGroup g
+      join lateral (
+          select m.id as id, m.meetingAt as meetingAt
+          from Meeting m
+          where m.group = g
+            and m.status = :status
+            and m.meetingAt > :now
+          order by m.meetingAt asc, m.id asc
+          limit 1) n
+      where g.id in :groupIds
       """)
   List<NextMeeting> findNextByGroupIds(
       @Param("groupIds") Collection<Long> groupIds,

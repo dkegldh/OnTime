@@ -130,18 +130,15 @@ public class MeetingService {
    * 그룹마다 다음 회차(시작 전 회차 중 약속 일시가 가장 이른 회차)를 그룹 id 로 찾는다. 시작 전 회차가 없는 그룹은 결과에 없다.
    * group 서비스가 그룹 목록 한 페이지의 그룹을 한 번에 넘긴다.
    *
-   * <p>약속 일시가 같은 회차가 여럿이면 id 가 작은(먼저 만든) 회차를 고른다.
+   * <p>약속 일시가 같은 회차가 여럿이면 id 가 작은(먼저 만든) 회차다. 이 선택은 쿼리가 한다({@link
+   * MeetingRepository#findNextByGroupIds}).
    */
   public Map<Long, NextMeeting> findNextMeetings(Collection<Long> groupIds, Instant now) {
     if (groupIds.isEmpty()) {
       return Map.of();
     }
     return meetingRepository.findNextByGroupIds(groupIds, MeetingStatus.SCHEDULED, now).stream()
-        .collect(
-            Collectors.toMap(
-                NextMeeting::groupId,
-                Function.identity(),
-                (a, b) -> a.meetingId() <= b.meetingId() ? a : b));
+        .collect(Collectors.toMap(NextMeeting::groupId, Function.identity()));
   }
 
   /** 그룹의 회차 목록. 그룹이 없거나 삭제됐으면 {@code GROUP_NOT_FOUND}, 멤버가 아니면 {@code NOT_GROUP_MEMBER}. */
