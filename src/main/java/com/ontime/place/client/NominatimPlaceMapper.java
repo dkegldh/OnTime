@@ -26,9 +26,6 @@ final class NominatimPlaceMapper {
   private NominatimPlaceMapper() {}
 
   static List<PlaceResponse> toPlaces(NominatimPlace[] places) {
-    if (places == null) {
-      return List.of();
-    }
     List<PlaceResponse> result = new ArrayList<>();
     for (NominatimPlace place : places) {
       toPlace(place).ifPresent(result::add);

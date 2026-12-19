@@ -19,10 +19,12 @@ import org.springframework.stereotype.Service;
  * 않는 DB 커넥션을 잡는다)
  *
  * <ul>
- *   <li>검색어는 앞뒤 공백을 지우고 안쪽의 연속 공백을 한 칸으로 줄인 뒤 1~100자(이모지 1개 = 1자)다. 어기면 {@code
+ *   <li>검색어는 공백 문자(전각 공백, NBSP 포함)가 이어진 곳을 한 칸으로 줄이고 앞뒤를 지운 뒤 1~100자(이모지 1개 = 1자)다. 어기면 {@code
  *       VALIDATION_FAILED}.
  *   <li>제공자에는 항상 {@link #MAX_SIZE}개를 요청해 캐시하고, 응답에서 {@code size} 개로 자른다. 같은 검색어를 다른 {@code size}
  *       로 불러도 다시 부르지 않는다.
+ *   <li>같은 검색어 요청이 동시에 캐시를 놓치면 각각 제공자를 부른다(알려진 한계). 지금 규모에서는 드물고, 호출 제한이 초당 1회를
+ *       지키므로 정책은 어기지 않는다.
  *   <li>Redis 를 쓸 수 없으면 캐시도 호출 제한도 쓸 수 없으므로 {@code PLACE_SEARCH_UNAVAILABLE} 로 거절한다.
  * </ul>
  */
@@ -33,7 +35,8 @@ public class PlaceSearchService {
   public static final int MAX_SIZE = 10;
   public static final int MAX_QUERY_LENGTH = 100;
 
-  private static final Pattern WHITESPACES = Pattern.compile("\\s+");
+  /** 공백 문자 전부: 탭·줄바꿈과 전각 공백(U+3000), NBSP(U+00A0) 등 유니코드 공백 구분자. */
+  private static final Pattern WHITESPACES = Pattern.compile("[\\p{javaWhitespace}\\p{Zs}]+");
 
   private final PlaceSearchProvider provider;
   private final PlaceSearchCache cache;
@@ -46,7 +49,7 @@ public class PlaceSearchService {
   }
 
   static String normalize(String rawQuery) {
-    String query = rawQuery == null ? "" : WHITESPACES.matcher(rawQuery.strip()).replaceAll(" ");
+    String query = rawQuery == null ? "" : WHITESPACES.matcher(rawQuery).replaceAll(" ").strip();
     int length = query.codePointCount(0, query.length());
     if (length < 1 || length > MAX_QUERY_LENGTH) {
       throw new BusinessException(ErrorCode.VALIDATION_FAILED, "검색어를 1~100자로 입력해 주세요.");

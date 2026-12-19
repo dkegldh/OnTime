@@ -1,4 +1,4 @@
-package com.ontime.place.client;
+package com.ontime.place.config;
 
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;

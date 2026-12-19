@@ -2,6 +2,8 @@ package com.ontime.place.client;
 
 import com.ontime.global.error.BusinessException;
 import com.ontime.global.error.ErrorCode;
+import com.ontime.place.config.PlaceSearchProperties;
+import com.ontime.place.config.Sleeper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;

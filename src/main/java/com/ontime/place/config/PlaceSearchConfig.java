@@ -1,4 +1,4 @@
-package com.ontime.place.client;
+package com.ontime.place.config;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;

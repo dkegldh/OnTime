@@ -2,14 +2,18 @@ package com.ontime.place.client;
 
 import com.ontime.global.error.BusinessException;
 import com.ontime.global.error.ErrorCode;
+import com.ontime.place.config.PlaceSearchProperties;
 import com.ontime.place.dto.PlaceResponse;
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRequest;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -28,7 +32,7 @@ import org.springframework.web.util.UriBuilder;
  *   <li>결과를 저장할 수 있는 대신 출처({@link #ATTRIBUTION})를 표시한다(ODbL).
  * </ul>
  *
- * <p>연결·응답 시간 초과, 2xx 가 아닌 응답(429, 503 등), 읽을 수 없는 본문은 모두 {@code PLACE_SEARCH_UNAVAILABLE} 이다. 로그에는
+ * <p>연결·응답 시간 초과, 2xx 가 아닌 응답(3xx, 429, 503 등), 읽을 수 없거나 없는 본문(빈 본문, {@code null})은 모두 {@code PLACE_SEARCH_UNAVAILABLE} 이다. 로그에는
  * 사용자가 입력한 검색어를 남기지 않는다.
  */
 @Slf4j
@@ -71,12 +75,21 @@ public class NominatimPlaceSearchProvider implements PlaceSearchProvider {
               .get()
               .uri(uriBuilder -> searchUri(uriBuilder, query, limit))
               .retrieve()
+              .onStatus(status -> !status.is2xxSuccessful(), NominatimPlaceSearchProvider::fail)
               .body(NominatimPlace[].class);
+      if (places == null) {
+        throw new RestClientException("응답 본문이 없음");
+      }
       return NominatimPlaceMapper.toPlaces(places);
     } catch (RestClientException e) {
       log.warn("Nominatim 검색 실패: {}", e.toString());
       throw new BusinessException(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
     }
+  }
+
+  /** RestClient 기본 처리는 4xx·5xx 만 실패로 본다. 리다이렉트를 따라가지 않으므로 3xx 등 2xx 가 아닌 응답은 모두 실패다. */
+  private static void fail(HttpRequest request, ClientHttpResponse response) throws IOException {
+    throw new RestClientException("2xx 가 아닌 응답: " + response.getStatusCode().value());
   }
 
   @Override

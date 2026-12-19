@@ -1,6 +1,6 @@
 package com.ontime.place.service;
 
-import com.ontime.place.client.PlaceSearchProperties;
+import com.ontime.place.config.PlaceSearchProperties;
 import com.ontime.place.dto.PlaceResponse;
 import java.time.Duration;
 import java.util.List;
