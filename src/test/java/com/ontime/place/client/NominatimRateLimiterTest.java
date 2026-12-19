@@ -2,10 +2,15 @@ package com.ontime.place.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 
 import com.ontime.TestcontainersConfiguration;
 import com.ontime.global.error.BusinessException;
 import com.ontime.global.error.ErrorCode;
+import com.ontime.place.config.PlaceSearchProperties;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import java.time.Duration;
@@ -23,7 +28,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
 /**
  * 실제 Redis 에서 서버 전체 호출 간격(1초)과 최대 대기(2초)를 본다. 기다림은 실제로 자지 않고 기록만 한다. 시각은 {@link MutableClock}
@@ -104,25 +111,69 @@ class NominatimRateLimiterTest {
   }
 
   @Test
-  @DisplayName("순서 1ms 전에 온 요청은 1ms 기다리고, 순서 정각에 온 요청은 기다리지 않는다")
-  void acquire_aroundSlot_boundary() {
-    // given
+  @DisplayName("다음 순서 1ms 전에 온 요청은 1ms 기다린다")
+  void acquire_oneMsBeforeSlot_waitsOneMs() {
+    // given: 다음 순서 NOW + 1초
     NominatimRateLimiter limiter = limiter();
     limiter.acquire();
-
-    // when: 다음 순서(NOW + 1초) 1ms 전
     mutableClock.setInstant(NOW.plusMillis(999));
+
+    // when
     limiter.acquire();
 
     // then
     assertThat(sleeps).containsExactly(Duration.ofMillis(1));
+  }
 
-    // when: 그다음 순서(NOW + 2초) 정각
-    sleeps.clear();
-    mutableClock.setInstant(NOW.plusMillis(2000));
+  @Test
+  @DisplayName("다음 순서 정각에 온 요청은 기다리지 않고, 다음 순서는 그 정각 + 1초다")
+  void acquire_atSlot_noWait() {
+    // given: 다음 순서 NOW + 1초
+    NominatimRateLimiter limiter = limiter();
+    limiter.acquire();
+    mutableClock.setInstant(NOW.plusMillis(1000));
+
+    // when
     limiter.acquire();
 
     // then
+    assertThat(sleeps).isEmpty();
+    assertThat(redis.opsForValue().get(NominatimRateLimiter.KEY))
+        .isEqualTo(String.valueOf(NOW.plusMillis(2000).toEpochMilli()));
+  }
+
+  @Test
+  @DisplayName("저장된 순서가 이미 지났으면 기다리지 않고, 다음 순서는 지금 + 1초다 (지난 순서에 맞춰 당기지 않음)")
+  void acquire_storedSlotInPast_noWaitAndNextIsNowPlusInterval() {
+    // given: 3초 전 순서가 남아 있다 (TTL 이 지나기 전)
+    redis
+        .opsForValue()
+        .set(NominatimRateLimiter.KEY, String.valueOf(NOW.minusSeconds(3).toEpochMilli()));
+
+    // when
+    limiter().acquire();
+
+    // then
+    assertThat(sleeps).isEmpty();
+    assertThat(redis.opsForValue().get(NominatimRateLimiter.KEY))
+        .isEqualTo(String.valueOf(NOW.plusMillis(1000).toEpochMilli()));
+  }
+
+  @Test
+  @DisplayName("Redis 를 쓸 수 없으면 기다리지 않고 503 PLACE_SEARCH_UNAVAILABLE 이다 (fail-closed)")
+  void acquire_redisFailure_unavailable() {
+    // given
+    StringRedisTemplate brokenRedis = mock(StringRedisTemplate.class);
+    given(brokenRedis.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+        .willThrow(new RedisConnectionFailureException("down"));
+    NominatimRateLimiter limiter =
+        new NominatimRateLimiter(brokenRedis, clock, sleeps::add, properties);
+
+    // when, then
+    assertThatThrownBy(limiter::acquire)
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
     assertThat(sleeps).isEmpty();
   }
 

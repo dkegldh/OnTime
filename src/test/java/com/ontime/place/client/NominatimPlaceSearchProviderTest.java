@@ -7,9 +7,10 @@ import static org.mockito.Mockito.mock;
 
 import com.ontime.global.error.BusinessException;
 import com.ontime.global.error.ErrorCode;
+import com.ontime.place.config.PlaceSearchProperties;
 import com.ontime.place.dto.PlaceResponse;
-import com.ontime.support.FakeNominatimServer;
 import com.ontime.support.FakeNominatimServer.Request;
+import com.ontime.support.FakeNominatimServer;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** 가짜 Nominatim 서버로 보낸 요청의 모양, 응답 변환, 외부 실패의 에러 코드를 본다. 호출 제한은 {@link NominatimRateLimiterTest}. */
 class NominatimPlaceSearchProviderTest {
@@ -99,15 +103,25 @@ class NominatimPlaceSearchProviderTest {
   }
 
   @Test
-  @DisplayName("연락 메일이 비어 있거나 공백뿐이면 email 파라미터를 보내지 않는다")
-  void search_blankContactEmail_noEmailParam() {
+  @DisplayName("연락 메일은 앞뒤 공백을 지우고, + 같은 문자는 인코딩해 그대로 보낸다")
+  void search_contactEmailWithSpacesAndPlus_sentStrippedAndEncoded() {
     // when
-    provider("  ").search("강남역", 10);
-    provider(null).search("강남역", 10);
+    provider(" ops+osm@example.com ").search("강남역", 10);
 
     // then
-    assertThat(server.requests())
-        .allSatisfy(request -> assertThat(request.params()).doesNotContainKey("email"));
+    assertThat(server.requests().get(0).params()).containsEntry("email", "ops+osm@example.com");
+  }
+
+  @ParameterizedTest(name = "[{0}]")
+  @NullAndEmptySource
+  @ValueSource(strings = {"  ", "\t"})
+  @DisplayName("연락 메일이 없거나 비어 있거나 공백뿐이면 email 파라미터를 보내지 않는다")
+  void search_blankContactEmail_noEmailParam(String contactEmail) {
+    // when
+    provider(contactEmail).search("강남역", 10);
+
+    // then
+    assertThat(server.requests().get(0).params()).doesNotContainKey("email");
   }
 
   @Test
@@ -148,20 +162,36 @@ class NominatimPlaceSearchProviderTest {
     assertThat(server.requests()).isEmpty();
   }
 
-  @Test
-  @DisplayName("외부 서버 500, 429(호출 초과), 403(차단)은 PLACE_SEARCH_UNAVAILABLE 이다")
-  void search_errorStatus_unavailable() {
-    for (int status : new int[] {500, 429, 403}) {
-      // given
-      server.respond(status, "{\"error\":\"x\"}");
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(ints = {500, 503, 429, 403})
+  @DisplayName("외부 서버 5xx, 429(호출 초과), 403(차단)은 PLACE_SEARCH_UNAVAILABLE 이다")
+  void search_errorStatus_unavailable(int status) {
+    // given
+    server.respond(status, "{\"error\":\"x\"}");
 
-      // when, then
-      assertThatThrownBy(() -> provider("").search("강남역", 10))
-          .as("status %d", status)
-          .isInstanceOf(BusinessException.class)
-          .extracting("errorCode")
-          .isEqualTo(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
-    }
+    // when, then
+    assertUnavailable(provider(""));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(ints = {301, 302, 304})
+  @DisplayName("리다이렉트를 따라가지 않으므로 3xx 는 본문이 없어도 PLACE_SEARCH_UNAVAILABLE 이다 (결과 없음으로 보지 않음)")
+  void search_redirectStatus_unavailable(int status) {
+    // given
+    server.respond(status, "");
+
+    // when, then
+    assertUnavailable(provider(""));
+  }
+
+  @Test
+  @DisplayName("204 처럼 본문이 없는 2xx 도 PLACE_SEARCH_UNAVAILABLE 이다")
+  void search_noContent_unavailable() {
+    // given
+    server.respond(204, "");
+
+    // when, then
+    assertUnavailable(provider(""));
   }
 
   @Test
@@ -177,20 +207,15 @@ class NominatimPlaceSearchProviderTest {
         .isEqualTo(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
   }
 
-  @Test
-  @DisplayName("읽을 수 없는 본문(깨진 JSON, 배열이 아닌 JSON)은 PLACE_SEARCH_UNAVAILABLE 이다")
-  void search_unreadableBody_unavailable() {
-    for (String body : new String[] {"[{\"name\":", "{\"name\":\"강남역\"}"}) {
-      // given
-      server.respond(200, body);
+  @ParameterizedTest(name = "[{0}]")
+  @ValueSource(strings = {"", "null", "[{\"name\":", "{\"name\":\"강남역\"}"})
+  @DisplayName("200 이라도 본문이 없거나 null 이거나 읽을 수 없으면(깨진 JSON, 배열이 아님) PLACE_SEARCH_UNAVAILABLE 이다")
+  void search_unreadableOrMissingBody_unavailable(String body) {
+    // given
+    server.respond(200, body);
 
-      // when, then
-      assertThatThrownBy(() -> provider("").search("강남역", 10))
-          .as(body)
-          .isInstanceOf(BusinessException.class)
-          .extracting("errorCode")
-          .isEqualTo(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
-    }
+    // when, then
+    assertUnavailable(provider(""));
   }
 
   @Test
@@ -210,6 +235,14 @@ class NominatimPlaceSearchProviderTest {
   @Test
   @DisplayName("출처 문구는 OpenStreetMap 표시 문구다")
   void attribution_osm() {
+    // when, then
     assertThat(provider("").attribution()).isEqualTo("© OpenStreetMap contributors");
+  }
+
+  private static void assertUnavailable(NominatimPlaceSearchProvider provider) {
+    assertThatThrownBy(() -> provider.search("강남역", 10))
+        .isInstanceOf(BusinessException.class)
+        .extracting("errorCode")
+        .isEqualTo(ErrorCode.PLACE_SEARCH_UNAVAILABLE);
   }
 }

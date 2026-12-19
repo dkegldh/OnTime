@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class NominatimPlaceMapperTest {
 
@@ -92,10 +94,19 @@ class NominatimPlaceMapperTest {
   }
 
   @Test
-  @DisplayName("주소에 적을 부분이 없으면 null 이다 (나라·우편번호만, 주소 없음)")
-  void address_nothingUsable_null() {
-    assertThat(NominatimPlaceMapper.address(address("country", "대한민국", "postcode", "06614")))
-        .isNull();
+  @DisplayName("주소에 나라·우편번호만 있으면 null 이다")
+  void address_countryAndPostcodeOnly_null() {
+    // given
+    Map<String, String> address = address("country", "대한민국", "postcode", "06614");
+
+    // when, then
+    assertThat(NominatimPlaceMapper.address(address)).isNull();
+  }
+
+  @Test
+  @DisplayName("주소가 없으면 null 이다")
+  void address_missing_null() {
+    // when, then
     assertThat(NominatimPlaceMapper.address(null)).isNull();
   }
 
@@ -153,18 +164,15 @@ class NominatimPlaceMapperTest {
     assertThat(result).containsExactly(new PlaceResponse("정상", null, 37.5, 127.0));
   }
 
-  @Test
+  @ParameterizedTest(name = "위도 {0}, 경도 {1}")
+  @CsvSource({"-90, 180", "90, -180"})
   @DisplayName("좌표 범위의 끝값(위도 ±90, 경도 ±180)은 받는다")
-  void toPlace_coordinateBounds_accepted() {
-    assertThat(NominatimPlaceMapper.toPlace(new NominatimPlace("끝", null, "-90", "180", null)))
-        .contains(new PlaceResponse("끝", null, -90.0, 180.0));
-    assertThat(NominatimPlaceMapper.toPlace(new NominatimPlace("끝", null, "90", "-180", null)))
-        .contains(new PlaceResponse("끝", null, 90.0, -180.0));
-  }
+  void toPlace_coordinateBounds_accepted(String lat, String lon) {
+    // given
+    NominatimPlace place = new NominatimPlace("끝", null, lat, lon, null);
 
-  @Test
-  @DisplayName("응답 본문이 없으면 빈 목록이다")
-  void toPlaces_null_empty() {
-    assertThat(NominatimPlaceMapper.toPlaces(null)).isEmpty();
+    // when, then
+    assertThat(NominatimPlaceMapper.toPlace(place))
+        .contains(new PlaceResponse("끝", null, Double.parseDouble(lat), Double.parseDouble(lon)));
   }
 }

@@ -47,7 +47,7 @@ public final class FakeNominatimServer implements AutoCloseable {
     return "http://127.0.0.1:" + server.getAddress().getPort();
   }
 
-  /** 다음 요청부터 이 상태와 JSON 본문으로 응답한다. */
+  /** 다음 요청부터 이 상태와 JSON 본문으로 응답한다. 본문이 빈 문자열이면 본문 없이(Content-Length 0) 응답한다. */
   public void respond(int status, String body) {
     response = new Response(status, body, Duration.ZERO);
   }
@@ -86,9 +86,13 @@ public final class FakeNominatimServer implements AutoCloseable {
       }
       byte[] body = current.body().getBytes(StandardCharsets.UTF_8);
       exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-      exchange.sendResponseHeaders(current.status(), body.length);
-      try (OutputStream out = exchange.getResponseBody()) {
-        out.write(body);
+      if (body.length == 0) {
+        exchange.sendResponseHeaders(current.status(), -1);
+      } else {
+        exchange.sendResponseHeaders(current.status(), body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+          out.write(body);
+        }
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();

@@ -15,6 +15,8 @@ import com.ontime.place.client.PlaceSearchProvider;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -43,9 +45,14 @@ class PlaceSearchServiceTest {
     verify(cache, never()).put(anyString(), any());
   }
 
-  @Test
-  @DisplayName("검색어 정규화: 앞뒤 공백을 지우고 안쪽 연속 공백(탭, 줄바꿈 포함)을 한 칸으로 줄인다")
-  void normalize_collapsesWhitespace() {
-    assertThat(PlaceSearchService.normalize("  스타벅스 \t\n 강남점  ")).isEqualTo("스타벅스 강남점");
+  @ParameterizedTest(name = "[{0}]")
+  @ValueSource(strings = {"  스타벅스 \t\n 강남점  ", "스타벅스\u3000강남점", "\u00a0스타벅스\u00a0\u00a0강남점\u3000"})
+  @DisplayName("검색어 정규화: 공백 문자(탭·줄바꿈, 전각 공백, NBSP)가 이어진 곳은 한 칸으로 줄이고 앞뒤를 지운다")
+  void normalize_mixedWhitespace_collapsedToSingleSpace(String raw) {
+    // when
+    String query = PlaceSearchService.normalize(raw);
+
+    // then
+    assertThat(query).isEqualTo("스타벅스 강남점");
   }
 }

@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.ontime.TestcontainersConfiguration;
 import com.ontime.global.auth.jwt.JwtProvider;
-import com.ontime.place.client.Sleeper;
+import com.ontime.place.config.Sleeper;
 import com.ontime.support.DatabaseCleaner;
 import com.ontime.support.FakeNominatimServer;
 import com.ontime.support.MutableClock;
@@ -18,11 +18,17 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -180,8 +186,8 @@ class PlaceSearchApiTest {
   }
 
   @Test
-  @DisplayName("size 를 안 주면 10개, size=2 면 앞에서 2개다. 외부에는 항상 10개를 요청한다")
-  void search_size_defaultTenAndTruncates() throws Exception {
+  @DisplayName("size 를 안 주면 10개다")
+  void search_noSize_tenItems() throws Exception {
     // given
     SERVER.respond(200, TWELVE_PLACES);
 
@@ -190,14 +196,34 @@ class PlaceSearchApiTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.items.length()").value(10))
         .andExpect(jsonPath("$.items[9].name").value("장소10"));
+  }
+
+  @Test
+  @DisplayName("size=2 면 앞에서 2개이고, 외부에는 10개를 요청한다")
+  void search_sizeTwo_firstTwoAndRequestsTen() throws Exception {
+    // given
+    SERVER.respond(200, TWELVE_PLACES);
+
+    // when, then
     search("역삼", "2")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.items.length()").value(2))
         .andExpect(jsonPath("$.items[0].name").value("장소1"))
         .andExpect(jsonPath("$.items[1].name").value("장소2"));
-    assertThat(SERVER.requests())
-        .extracting(request -> request.params().get("limit"))
-        .containsExactly("10", "10");
+    assertThat(SERVER.requests()).singleElement().satisfies(
+        request -> assertThat(request.params()).containsEntry("limit", "10"));
+  }
+
+  @Test
+  @DisplayName("size=2 로 먼저 검색해도 캐시는 10개를 보관해, 이어서 size=10 으로 부르면 외부를 다시 부르지 않고 10개다")
+  void search_smallSizeFirst_cacheKeepsTen() throws Exception {
+    // given
+    SERVER.respond(200, TWELVE_PLACES);
+    search("역삼", "2").andExpect(status().isOk());
+
+    // when, then
+    search("역삼", "10").andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(10));
+    assertThat(SERVER.requests()).hasSize(1);
   }
 
   @Test
@@ -218,6 +244,18 @@ class PlaceSearchApiTest {
   }
 
   @Test
+  @DisplayName("안쪽의 전각 공백·NBSP 도 한 칸으로 줄여 같은 캐시 키를 쓴다")
+  void search_unicodeSpacesInside_sameCacheKey() throws Exception {
+    // given
+    SERVER.respond(200, TWELVE_PLACES);
+    search("스타벅스 강남점").andExpect(status().isOk());
+
+    // when, then
+    search("스타벅스\u3000\u00a0강남점").andExpect(status().isOk());
+    assertThat(SERVER.requests()).hasSize(1);
+  }
+
+  @Test
   @DisplayName("캐시는 24시간 보관하고, 결과가 없는 검색어도 캐시한다")
   void search_cacheTtl24h_emptyResultCached() throws Exception {
     // given
@@ -231,6 +269,19 @@ class PlaceSearchApiTest {
     assertThat(SERVER.requests()).hasSize(1);
     Long ttl = redis.getExpire("place-search:result:없는장소", TimeUnit.SECONDS);
     assertThat(ttl).isBetween(Duration.ofHours(24).toSeconds() - 5, Duration.ofHours(24).toSeconds());
+  }
+
+  @Test
+  @DisplayName("캐시 값을 읽을 수 없으면 외부를 다시 불러 응답하고 캐시를 새 값으로 바꾼다")
+  void search_corruptCacheValue_refetchesAndOverwrites() throws Exception {
+    // given
+    redis.opsForValue().set("place-search:result:강남역", "{깨짐");
+    SERVER.respond(200, TWELVE_PLACES);
+
+    // when, then
+    search("강남역").andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(10));
+    assertThat(SERVER.requests()).hasSize(1);
+    assertThat(redis.opsForValue().get("place-search:result:강남역")).startsWith("[{\"name\":\"장소1\"");
   }
 
   @Test
@@ -248,14 +299,11 @@ class PlaceSearchApiTest {
   }
 
   @Test
-  @DisplayName("요청이 몰려 2초 넘게 기다려야 하면 외부를 부르지 않고 503 PLACE_SEARCH_UNAVAILABLE 이다")
+  @DisplayName("요청이 몰려 2초 넘게 기다려야 하면 외부를 부르지 않고 503 PLACE_SEARCH_UNAVAILABLE 이고, 순서도 잡지 않는다")
   void search_queueFull_503WithoutCall() throws Exception {
     // given: 다른 요청들이 지금 + 2.001초까지 순서를 잡았다
-    redis
-        .opsForValue()
-        .set(
-            "place-search:nominatim:next-slot",
-            String.valueOf(MutableClockConfig.NOW.plusMillis(2001).toEpochMilli()));
+    String full = String.valueOf(MutableClockConfig.NOW.plusMillis(2001).toEpochMilli());
+    redis.opsForValue().set("place-search:nominatim:next-slot", full);
 
     // when, then
     search("강남역")
@@ -264,6 +312,7 @@ class PlaceSearchApiTest {
         .andExpect(jsonPath("$.message").value("지금은 장소를 검색할 수 없어요. 잠시 후 다시 시도해 주세요."));
     assertThat(SERVER.requests()).isEmpty();
     assertThat(SLEEPS).isEmpty();
+    assertThat(redis.opsForValue().get("place-search:nominatim:next-slot")).isEqualTo(full);
   }
 
   @Test
@@ -271,66 +320,106 @@ class PlaceSearchApiTest {
   void search_upstreamError_503AndNotCached() throws Exception {
     // given
     SERVER.respond(500, "{}");
+    search("강남역")
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.code").value("PLACE_SEARCH_UNAVAILABLE"));
+    SERVER.respond(200, TWELVE_PLACES);
+
+    // when, then
+    search("강남역").andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(10));
+    assertThat(SERVER.requests()).hasSize(2);
+  }
+
+  @ParameterizedTest(name = "{0} [{1}]")
+  @CsvSource(
+      value = {"302|''", "204|''", "200|''", "200|null"},
+      delimiter = '|')
+  @DisplayName("외부가 3xx, 본문 없는 응답, null 을 주면 결과 없음이 아니라 503 이고 캐시하지 않는다")
+  void search_upstreamNoBody_503AndNotCached(int status, String body) throws Exception {
+    // given
+    SERVER.respond(status, body);
 
     // when, then
     search("강남역")
         .andExpect(status().isServiceUnavailable())
         .andExpect(jsonPath("$.code").value("PLACE_SEARCH_UNAVAILABLE"));
     assertThat(redis.hasKey("place-search:result:강남역")).isFalse();
-
-    SERVER.respond(200, TWELVE_PLACES);
-    search("강남역").andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(10));
-    assertThat(SERVER.requests()).hasSize(2);
   }
 
   @Test
-  @DisplayName("검색어가 없거나, 공백뿐이거나, 공백을 지운 뒤 100자를 넘으면 400 이고 외부를 부르지 않는다")
-  void search_invalidQuery_400WithoutCall() throws Exception {
+  @DisplayName("query 파라미터가 없으면 400 VALIDATION_FAILED 이고 외부를 부르지 않는다")
+  void search_missingQuery_400WithoutCall() throws Exception {
+    // when, then
     mockMvc
         .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, token))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    for (String query : new String[] {"", "   ", "\t\n", "가".repeat(101), " " + "😀".repeat(101)}) {
-      search(query)
-          .andExpect(status().isBadRequest())
-          .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
-          .andExpect(jsonPath("$.message").value("검색어를 1~100자로 입력해 주세요."));
-    }
     assertThat(SERVER.requests()).isEmpty();
   }
 
-  @Test
-  @DisplayName("검색어는 공백을 지운 뒤 1자, 100자(이모지 100개 포함)까지 받는다")
-  void search_queryLengthBounds_accepted() throws Exception {
-    search(" 가 ").andExpect(status().isOk());
-    search("  " + "가".repeat(100) + "  ").andExpect(status().isOk());
-    search("😀".repeat(100)).andExpect(status().isOk());
-    assertThat(SERVER.requests())
-        .extracting(request -> request.params().get("q"))
-        .containsExactly("가", "가".repeat(100), "😀".repeat(100));
+  static Stream<String> invalidQueries() {
+    return Stream.of(
+        "", "   ", "\t\n", "\u3000\u3000", "\u00a0", "가".repeat(101), " " + "😀".repeat(101));
   }
 
-  @Test
-  @DisplayName("size 는 1~10 이다. 0, 11, 숫자가 아니면 400 VALIDATION_FAILED 이고 외부를 부르지 않는다")
-  void search_sizeBounds() throws Exception {
-    for (String size : new String[] {"0", "11", "abc"}) {
-      search("강남역", size)
-          .andExpect(status().isBadRequest())
-          .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    }
+  @ParameterizedTest(name = "[{0}]")
+  @MethodSource("invalidQueries")
+  @DisplayName("검색어가 공백 문자(전각 공백, NBSP 포함)뿐이거나 정규화 뒤 100자를 넘으면 400 이고 외부를 부르지 않는다")
+  void search_invalidQuery_400WithoutCall(String query) throws Exception {
+    // when, then
+    search(query)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.message").value("검색어를 1~100자로 입력해 주세요."));
     assertThat(SERVER.requests()).isEmpty();
+  }
 
+  static Stream<Arguments> acceptedQueries() {
+    return Stream.of(
+        Arguments.of(" 가 ", "가"),
+        Arguments.of("  " + "가".repeat(100) + "  ", "가".repeat(100)),
+        Arguments.of("😀".repeat(100), "😀".repeat(100)),
+        Arguments.of("가".repeat(50) + "   " + "가".repeat(49), "가".repeat(50) + " " + "가".repeat(49)));
+  }
+
+  @ParameterizedTest(name = "{index}")
+  @MethodSource("acceptedQueries")
+  @DisplayName("검색어는 정규화 뒤 1자, 100자(이모지 100개, 공백을 줄여 100자가 된 경우 포함)까지 받는다")
+  void search_queryLengthBounds_accepted(String raw, String sent) throws Exception {
+    // when, then
+    search(raw).andExpect(status().isOk());
+    assertThat(SERVER.requests()).singleElement().satisfies(
+        request -> assertThat(request.params()).containsEntry("q", sent));
+  }
+
+  @ParameterizedTest(name = "size={0}")
+  @ValueSource(strings = {"0", "11", "-1", "abc"})
+  @DisplayName("size 가 1~10 밖이거나 숫자가 아니면 400 VALIDATION_FAILED 이고 외부를 부르지 않는다")
+  void search_invalidSize_400WithoutCall(String size) throws Exception {
+    // when, then
+    search("강남역", size)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    assertThat(SERVER.requests()).isEmpty();
+  }
+
+  @ParameterizedTest(name = "size={0}")
+  @ValueSource(ints = {1, 10})
+  @DisplayName("size 끝값 1, 10 은 받고 그 개수만큼 준다")
+  void search_sizeBounds_accepted(int size) throws Exception {
     // given
     SERVER.respond(200, TWELVE_PLACES);
 
     // when, then
-    search("강남역", "1").andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
-    search("강남역", "10").andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(10));
+    search("강남역", String.valueOf(size))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items.length()").value(size));
   }
 
   @Test
   @DisplayName("토큰이 없으면 401 이고 외부를 부르지 않는다")
   void search_noToken_401() throws Exception {
+    // when, then
     mockMvc
         .perform(get(PATH).param("query", "강남역"))
         .andExpect(status().isUnauthorized())
