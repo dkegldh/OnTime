@@ -4,3 +4,10 @@
 ontime:
   scheduler:
     enabled: false
+  # 통합 테스트가 실수로 공용 Nominatim 을 부르지 않게 닫힌 포트를 가리킨다. 장소 검색 테스트는 가짜 서버 주소로 덮어쓴다.
+  # 셸에 OSM_CONTACT_EMAIL 이 있어도 테스트 결과가 같도록 연락 메일을 비운다.
+  place-search:
+    nominatim:
+      base-url: http://127.0.0.1:9
+      contact-email: ""
+      read-timeout: 1s

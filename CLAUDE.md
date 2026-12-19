@@ -68,10 +68,12 @@ com.ontime
 ├── user           # User, SocialAccount
 ├── group          # MeetingGroup, GroupMember, 초대 코드
 ├── meeting        # Meeting, Attendance, 출발/도착, 지각 스케줄러
-└── fine           # FineLedger, 벌금 요약/내역, 면제/납부
+├── fine           # FineLedger, 벌금 요약/내역, 면제/납부
+└── place          # 장소 검색 (외부 제공자 Nominatim 을 대신 호출, Redis 캐시·호출 제한)
 ```
 
 각 도메인 안은 `controller`, `service`, `repository`, `domain`, `dto` 로 나눕니다.
+외부 API 를 부르는 코드(제공자 인터페이스와 구현, 응답 변환, 호출 제한)는 `client`, 그 도메인 전용 설정(`@ConfigurationProperties`, 빈)은 `config` 에 둡니다. (예: `place.client`, `place.config`)
 도메인 간 참조는 서비스 계층을 통해서만 합니다. 다른 도메인의 repository를 직접 주입하지 않습니다.
 
 ## 코드 규칙

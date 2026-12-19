@@ -73,4 +73,4 @@
 ### Phase 7. 배포
 - [x] GitHub Actions CI (테스트 자동 실행) (#11: `.github/workflows/ci.yml`. `develop`·`main` 으로 가는 PR 과 두 브랜치 push 마다 `./gradlew check` 실행. Testcontainers 통합 테스트 포함, 서비스 클래스마다 라인 커버리지 80% 미만이면 실패(JaCoCo), 테스트·커버리지 리포트 7일 보관. 같은 PR 의 새 커밋은 이전 실행을 취소하고, push 는 커밋마다 검증)
 - [ ] Docker 이미지 빌드 (애플리케이션 `Dockerfile`, CI 에서 이미지 빌드)
-- [ ] AWS EC2 + RDS 배포, CD
+- [ ] AWS EC2 + RDS 배포, CD (서버 환경 변수에 장소 검색용 `OSM_CONTACT_EMAIL` 도 넣기, #91)
