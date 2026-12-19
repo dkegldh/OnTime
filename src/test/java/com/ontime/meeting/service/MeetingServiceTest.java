@@ -278,26 +278,19 @@ class MeetingServiceTest {
   // ---- 다음 회차 ----
 
   @Test
-  @DisplayName("한 그룹에 약속 일시가 같은 다음 회차가 여럿이면 조회 순서와 관계없이 id 가 작은 회차를 고른다")
-  void findNextMeetings_sameMeetingAt_picksSmallerId() {
-    // given
-    Instant at = Instant.parse("2026-12-04T10:00:00Z");
-    given(meetingRepository.findNextByGroupIds(List.of(1L, 2L), MeetingStatus.SCHEDULED, NOW))
-        .willReturn(
-            List.of(
-                new NextMeeting(1L, 12L, at),
-                new NextMeeting(2L, 30L, at),
-                new NextMeeting(1L, 11L, at),
-                new NextMeeting(1L, 13L, at)));
+  @DisplayName("다음 회차를 그룹 id 로 묶고, 시작 전 회차가 없는 그룹은 결과에 없다")
+  void findNextMeetings_mapsByGroupId() {
+    // given: 그룹 3은 쿼리 결과에 없다(시작 전 회차 없음)
+    NextMeeting first = new NextMeeting(1L, 11L, Instant.parse("2026-12-04T10:00:00Z"));
+    NextMeeting second = new NextMeeting(2L, 30L, Instant.parse("2026-12-02T10:00:00Z"));
+    given(meetingRepository.findNextByGroupIds(List.of(1L, 2L, 3L), MeetingStatus.SCHEDULED, NOW))
+        .willReturn(List.of(second, first));
 
     // when
-    Map<Long, NextMeeting> result = service.findNextMeetings(List.of(1L, 2L), NOW);
+    Map<Long, NextMeeting> result = service.findNextMeetings(List.of(1L, 2L, 3L), NOW);
 
     // then
-    assertThat(result)
-        .containsOnly(
-            Map.entry(1L, new NextMeeting(1L, 11L, at)),
-            Map.entry(2L, new NextMeeting(2L, 30L, at)));
+    assertThat(result).containsOnly(Map.entry(1L, first), Map.entry(2L, second));
   }
 
   @Test

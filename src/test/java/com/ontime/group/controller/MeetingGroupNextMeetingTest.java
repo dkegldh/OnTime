@@ -196,15 +196,32 @@ class MeetingGroupNextMeetingTest {
   @Test
   @DisplayName("한 그룹에 약속 시각이 같은 시작 전 회차가 여럿이면 id 가 작은 회차가 다음 회차다")
   void list_sameMeetingAtTwice_nextIsSmallerId() throws Exception {
-    // given: 일회성 그룹에 같은 약속 시각의 회차를 하나 더 둔다 (meetings 에는 (group_id, meeting_at) 유니크 제약이 없다)
-    Meeting first = saveOneTimeGroup();
-    meetingRepository.save(Meeting.oneTimeOf(first.getGroup()));
+    // given: 일회성 그룹에 같은 약속 시각의 회차를 하나 더 둔다 (meetings 에는 (group_id, meeting_at) 유니크 제약이 없다).
+    //   id 가 작은 회차를 나중에 넣어 테이블에서 뒤에 오게 한다. id 로 고르지 않고 읽은 순서대로 고르면 id 가 큰 회차가 나온다.
+    Meeting later = saveOneTimeGroup();
+    long smallerId = later.getId() - 1;
+    jdbcTemplate.update(
+        """
+        insert into meetings (id, created_at, updated_at, absent_after_minutes, arrival_radius_m,
+            grace_minutes, fine_amount, fine_type, penalty_text, meeting_at, latitude, longitude,
+            place_name, status, group_id)
+        select ?, created_at, updated_at, absent_after_minutes, arrival_radius_m, grace_minutes,
+            fine_amount, fine_type, penalty_text, meeting_at, latitude, longitude, place_name,
+            status, group_id
+        from meetings where id = ?
+        """,
+        smallerId,
+        later.getId());
 
     // when
     ResultActions result = list();
 
     // then
-    expectOnlyItemNext(result, first, ONE_TIME_AT);
+    result
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].nextMeetingId").value(smallerId))
+        .andExpect(jsonPath("$.items[0].nextMeetingAt").value(ONE_TIME_AT.toString()));
   }
 
   @Test
