@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -53,6 +54,10 @@ public class SecurityConfig {
             .permitAll()
             // 토큰 발급·재발급·로그아웃은 액세스 토큰 없이 부른다. (/api/** 를 인증 필수로 바꿔도 열려 있어야 함)
             .requestMatchers("/api/v1/auth/**")
+            .permitAll()
+            // 회차 실시간 상태(SSE)는 브라우저 EventSource 가 헤더를 붙일 수 없어, 액세스 토큰 대신 1회용 연결 토큰(쿼리)으로
+            // 컨트롤러가 인증한다. 토큰은 인증된 요청(POST .../event-tickets)으로만 발급된다.
+            .requestMatchers(HttpMethod.GET, "/api/v1/meetings/*/events")
             .permitAll()
             // 그 밖의 API 는 액세스 토큰이 있어야 한다. @LoginUser 를 빠뜨린 API 도 열리지 않는다.
             .requestMatchers("/api/**")

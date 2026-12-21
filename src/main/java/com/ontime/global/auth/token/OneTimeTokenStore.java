@@ -25,6 +25,7 @@ import org.springframework.stereotype.Component;
 public class OneTimeTokenStore {
 
   private static final int TOKEN_BYTES = 32;
+  private static final String NO_SCOPE = "";
 
   private final StringRedisTemplate redis;
   private final SecureRandom random = new SecureRandom();
@@ -35,19 +36,32 @@ public class OneTimeTokenStore {
 
   /** 새 토큰을 만들어 {@code ttl} 동안 보관하고 원문을 돌려준다. */
   public String issue(TokenType type, Long userId, Duration ttl) {
+    return issue(type, NO_SCOPE, userId, ttl);
+  }
+
+  /**
+   * 범위({@code scope}, 예: 회차 id)에 묶인 새 토큰을 만든다. 같은 범위로 꺼낼 때만 값을 받는다. 다른 범위로 꺼내면 키가 달라
+   * 없는 토큰과 같고, 원래 토큰은 지워지지 않는다(만료까지 남음).
+   */
+  public String issue(TokenType type, String scope, Long userId, Duration ttl) {
     byte[] bytes = new byte[TOKEN_BYTES];
     random.nextBytes(bytes);
     String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    redis.opsForValue().set(keyOf(type, token), String.valueOf(userId), ttl);
+    redis.opsForValue().set(keyOf(type, scope, token), String.valueOf(userId), ttl);
     return token;
   }
 
   /** 토큰을 꺼내며 지운다. 없거나 만료됐거나 이미 꺼냈으면 empty. */
   public Optional<Long> consume(TokenType type, String token) {
+    return consume(type, NO_SCOPE, token);
+  }
+
+  /** 범위에 묶인 토큰을 꺼내며 지운다. 없거나, 만료됐거나, 이미 꺼냈거나, 다른 범위의 토큰이면 empty. */
+  public Optional<Long> consume(TokenType type, String scope, String token) {
     if (token == null || token.isBlank()) {
       return Optional.empty();
     }
-    return Optional.ofNullable(redis.opsForValue().getAndDelete(keyOf(type, token)))
+    return Optional.ofNullable(redis.opsForValue().getAndDelete(keyOf(type, scope, token)))
         .map(Long::valueOf);
   }
 
@@ -61,7 +75,13 @@ public class OneTimeTokenStore {
 
   /** 저장 키. 테스트가 TTL 을 확인할 때도 쓴다. */
   static String keyOf(TokenType type, String token) {
-    return type.keyPrefix() + sha256Hex(token);
+    return keyOf(type, NO_SCOPE, token);
+  }
+
+  /** 범위가 있으면 {@code {prefix}{scope}:{SHA-256 hex}}, 없으면 {@code {prefix}{SHA-256 hex}} (기존 키 그대로). */
+  static String keyOf(TokenType type, String scope, String token) {
+    String scopePart = scope.isEmpty() ? "" : scope + ":";
+    return type.keyPrefix() + scopePart + sha256Hex(token);
   }
 
   private static String sha256Hex(String value) {
