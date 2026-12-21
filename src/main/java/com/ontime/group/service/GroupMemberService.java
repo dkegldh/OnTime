@@ -101,6 +101,7 @@ public class GroupMemberService {
       throw e;
     }
     meetingService.addToUpcomingMeetings(group, member.getUser(), now);
+    meetingService.notifyGroupChanged(group.getId());
     return MeetingGroupResponse.of(member);
   }
 
@@ -115,6 +116,7 @@ public class GroupMemberService {
     membership.validateCanLeave();
     groupMemberRepository.delete(membership);
     meetingService.removeFromUpcomingMeetings(groupId, userId, Instant.now(clock));
+    meetingService.notifyGroupChanged(groupId);
   }
 
   public CursorResponse<GroupMemberSummary> listMembers(

@@ -133,6 +133,8 @@ public class MeetingGroupService {
     if (request.name() != null) {
       group.rename(request.name());
     }
+    // 이름만 바꿔도 회차 상세의 groupName 이 바뀌므로 알린다.
+    meetingService.notifyGroupChanged(groupId);
     return MeetingGroupResponse.of(membership);
   }
 
@@ -157,5 +159,6 @@ public class MeetingGroupService {
       throw new BusinessException(ErrorCode.GROUP_HAS_ONGOING_MEETING);
     }
     membership.getGroup().delete(now);
+    meetingService.notifyGroupChanged(groupId);
   }
 }

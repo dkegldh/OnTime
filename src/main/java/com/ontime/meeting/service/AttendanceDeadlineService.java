@@ -50,6 +50,7 @@ public class AttendanceDeadlineService {
   private final MeetingRepository meetingRepository;
   private final AttendanceRepository attendanceRepository;
   private final FineChargeService fineChargeService;
+  private final MeetingEventPublisher meetingEventPublisher;
 
   /** 서버 시각 {@code now} 에 처리할 회차 id: SCHEDULED/ONGOING이고 약속 시각 정각이 지난 회차 (삭제된 그룹 제외). */
   public List<Long> findMeetingIdsToProcess(Instant now) {
@@ -84,12 +85,19 @@ public class AttendanceDeadlineService {
     }
     if (meeting.getStatus() == MeetingStatus.SCHEDULED) {
       meeting.start(now);
+      meetingEventPublisher.meetingStatusChanged(meeting);
     }
     // 한 번에 읽고 메모리에서 전이·확정 판정을 한다. 전이 뒤에 참석 행을 다시 조회하면 AUTO flush 로 UPDATE 가 트랜잭션
     // 중간에 나가 행 잠금을 커밋까지 쥐게 되고, 그동안 같은 행의 도착 요청이 기다린다. (지금은 UPDATE 가 커밋 때 나간다)
     List<Attendance> attendances =
         attendanceRepository.findByMeetingIdAndStatusIn(meetingId, SCHEDULER_ATTENDANCE_STATUSES);
-    attendances.forEach(attendance -> attendance.applyDeadlines(now));
+    for (Attendance attendance : attendances) {
+      AttendanceStatus before = attendance.getStatus();
+      attendance.applyDeadlines(now);
+      if (attendance.getStatus() != before) {
+        meetingEventPublisher.attendanceChanged(attendance);
+      }
+    }
     List<Attendance> confirmed =
         attendances.stream()
             .filter(attendance -> CONFIRMED_LATE_STATUSES.contains(attendance.getStatus()))
@@ -97,6 +105,8 @@ public class AttendanceDeadlineService {
     fineChargeService.chargeConfirmed(confirmed, now);
     if (meeting.isAbsentAt(now)) {
       meeting.close(now);
+      // 참석 행 이벤트보다 뒤에 알린다. 받는 쪽은 CLOSED 를 보내고 연결을 닫는다.
+      meetingEventPublisher.meetingStatusChanged(meeting);
     }
   }
 }

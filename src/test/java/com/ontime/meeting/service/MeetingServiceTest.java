@@ -20,6 +20,7 @@ import com.ontime.meeting.domain.AttendanceStatus;
 import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.AttendanceResponse;
+import com.ontime.meeting.dto.MeetingAttendanceResponse;
 import com.ontime.meeting.dto.MeetingDetailResponse;
 import com.ontime.meeting.dto.NextMeeting;
 import com.ontime.meeting.repository.AttendanceRepository;
@@ -57,6 +58,7 @@ class MeetingServiceTest {
   @Mock private MeetingRepository meetingRepository;
   @Mock private AttendanceRepository attendanceRepository;
   @Mock private GroupMembershipReader groupMembershipReader;
+  @Mock private MeetingEventPublisher meetingEventPublisher;
 
   private MeetingService service;
 
@@ -66,6 +68,7 @@ class MeetingServiceTest {
             meetingRepository,
             attendanceRepository,
             groupMembershipReader,
+            meetingEventPublisher,
             Clock.fixed(DEPART_NOW, ZoneOffset.UTC));
   }
 
@@ -83,8 +86,8 @@ class MeetingServiceTest {
     return group;
   }
 
-  private static AttendanceResponse attendance(Long userId, AttendanceStatus status) {
-    return new AttendanceResponse(userId, "닉네임" + userId, null, status, null, null);
+  private static MeetingAttendanceResponse attendance(Long userId, AttendanceStatus status) {
+    return new MeetingAttendanceResponse(userId, "닉네임" + userId, null, status, null, null, 0L);
   }
 
   private void givenMeeting(Meeting meeting) {
@@ -158,7 +161,7 @@ class MeetingServiceTest {
     // then
     assertThat(response.myStatus()).isEqualTo(AttendanceStatus.MOVING);
     assertThat(response.attendances())
-        .extracting(AttendanceResponse::userId)
+        .extracting(MeetingAttendanceResponse::userId)
         .containsExactly(OTHER_ID, USER_ID);
   }
 

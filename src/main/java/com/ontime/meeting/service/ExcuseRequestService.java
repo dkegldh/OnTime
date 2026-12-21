@@ -39,6 +39,7 @@ public class ExcuseRequestService {
   private final MeetingRepository meetingRepository;
   private final AttendanceRepository attendanceRepository;
   private final GroupMembershipReader groupMembershipReader;
+  private final MeetingEventPublisher meetingEventPublisher;
   private final Clock clock;
 
   /**
@@ -107,6 +108,7 @@ public class ExcuseRequestService {
     ExcuseRequest request = getRequestForOwner(userId, requestId);
     Instant now = Instant.now(clock);
     request.approve(now);
+    meetingEventPublisher.attendanceChanged(request.getAttendance());
     return ExcuseRequestResponse.of(request, now);
   }
 
