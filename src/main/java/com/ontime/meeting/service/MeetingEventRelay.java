@@ -30,7 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 public class MeetingEventRelay {
 
   public static final String CHANNEL = "meeting-events";
-  private static final int QUEUE_CAPACITY = 10_000;
+  static final int QUEUE_CAPACITY = 10_000;
 
   private final StringRedisTemplate redis;
   private final ObjectMapper objectMapper;
@@ -80,8 +80,13 @@ public class MeetingEventRelay {
     try {
       executor.execute(() -> send(message, json));
     } catch (RejectedExecutionException e) {
-      log.warn("회차 실시간 이벤트 큐가 가득 차 버립니다. type={}, meetingId={}, groupId={}",
-          message.type(), message.meetingId(), message.groupId());
+      if (executor.isShutdown()) {
+        log.info("종료 중이라 회차 실시간 이벤트를 보내지 않습니다. type={}, meetingId={}, groupId={}",
+            message.type(), message.meetingId(), message.groupId());
+      } else {
+        log.warn("회차 실시간 이벤트 큐가 가득 차 버립니다. type={}, meetingId={}, groupId={}",
+            message.type(), message.meetingId(), message.groupId());
+      }
     }
   }
 
