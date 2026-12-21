@@ -1,18 +1,23 @@
 package com.ontime.meeting.service;
 
+import com.ontime.meeting.config.MeetingEventProperties;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.MeetingEventMessage;
 import com.ontime.meeting.dto.ResyncEvent;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.core.JacksonException;
@@ -37,8 +42,38 @@ public class MeetingEventHub {
   static final String RESYNC = "resync";
 
   private final ObjectMapper objectMapper;
+  private final MeetingEventProperties properties;
 
   private final Map<Long, Set<Connection>> connectionsByMeeting = new ConcurrentHashMap<>();
+  private ScheduledExecutorService heartbeatExecutor;
+
+  @PostConstruct
+  void startHeartbeats() {
+    heartbeatExecutor =
+        Executors.newSingleThreadScheduledExecutor(
+            runnable -> {
+              Thread thread = new Thread(runnable, "meeting-events-heartbeat");
+              thread.setDaemon(true);
+              return thread;
+            });
+    long interval = properties.heartbeatInterval().toMillis();
+    heartbeatExecutor.scheduleWithFixedDelay(
+        this::sendHeartbeatsSafely, interval, interval, TimeUnit.MILLISECONDS);
+  }
+
+  @PreDestroy
+  void stopHeartbeats() {
+    heartbeatExecutor.shutdownNow();
+  }
+
+  private void sendHeartbeatsSafely() {
+    try {
+      sendHeartbeats();
+    } catch (RuntimeException e) {
+      // 예외가 나가면 scheduleWithFixedDelay 가 다음 실행을 멈춘다.
+      log.warn("하트비트를 보내지 못했습니다. cause={}", e.toString());
+    }
+  }
 
   /**
    * 회차 연결을 등록한다. 아직 {@code snapshot} 을 보내지 않은 상태라 이벤트는 쌓아 둔다. 연결이 끝나면(완료, 시간 초과, 오류)
@@ -46,9 +81,15 @@ public class MeetingEventHub {
    */
   public Connection register(Long meetingId, Long groupId, SseEmitter emitter) {
     Connection connection = new Connection(meetingId, groupId, emitter);
-    connectionsByMeeting
-        .computeIfAbsent(meetingId, id -> ConcurrentHashMap.newKeySet())
-        .add(connection);
+    // 집합을 얻는 것과 넣는 것을 한 compute 안에서 한다. 따로 하면 그 사이 remove 가 빈 집합의 항목을 지워, 새 연결이 map 에서
+    // 떨어진 집합에 들어가 이벤트를 받지 못한다.
+    connectionsByMeeting.compute(
+        meetingId,
+        (id, connections) -> {
+          Set<Connection> target = connections != null ? connections : ConcurrentHashMap.newKeySet();
+          target.add(connection);
+          return target;
+        });
     emitter.onCompletion(() -> remove(connection));
     emitter.onTimeout(connection::close);
     emitter.onError(error -> remove(connection));
@@ -83,8 +124,12 @@ public class MeetingEventHub {
     }
   }
 
-  /** 하트비트. 프록시가 이벤트 없는 연결을 유휴로 보고 끊지 않도록 SSE 주석 줄을 보낸다. */
-  @Scheduled(fixedDelayString = "${ontime.meeting-events.heartbeat-interval}")
+  /**
+   * 하트비트. 프록시가 이벤트 없는 연결을 유휴로 보고 끊지 않도록 SSE 주석 줄을 보낸다.
+   *
+   * <p>{@code @Scheduled} 를 쓰지 않는다. 기본 스케줄러는 스레드 하나를 지각/결석 스케줄러와 같이 쓰므로, 응답을 읽지 않는
+   * 클라이언트에 쓰다 막히면 지각 판정이 늦어진다. 전용 스레드({@link #startHeartbeats})에서 돈다.
+   */
   public void sendHeartbeats() {
     allConnections().forEach(Connection::heartbeat);
   }

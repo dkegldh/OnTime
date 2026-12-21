@@ -12,12 +12,14 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * 사용자 id에 묶인 1회용 토큰(로그인 코드, 리프레시 토큰)을 Redis 에 보관한다.
+ * 사용자 id에 묶인 1회용 토큰(로그인 코드, 리프레시 토큰, 회차 실시간 연결 토큰)을 Redis 에 보관한다.
  *
  * <ul>
  *   <li>토큰: {@link SecureRandom} 256비트, base64url(패딩 없음, 43자)
  *   <li>키: {@code {prefix}{SHA-256(토큰) hex}} → 사용자 id, TTL. Redis 가 유출돼도 저장된 값으로는 토큰을 쓸 수 없도록 원문을
  *       저장하지 않는다.
+ *   <li>범위({@code scope}, 예: 회차 id)가 있는 토큰의 키는 {@code {prefix}{scope}:{SHA-256(토큰) hex}} 다. 같은 범위로만
+ *       꺼낼 수 있다. 범위가 없는 토큰(로그인 코드, 리프레시 토큰)의 키는 위와 같다.
  *   <li>꺼내기는 {@code GETDEL} 한 번으로 한다. 같은 토큰으로 동시에 꺼내도 하나만 값을 받는다.
  * </ul>
  */
