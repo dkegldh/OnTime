@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 
 import com.ontime.TestcontainersConfiguration;
 import com.ontime.fine.service.FineChargeService;
@@ -28,6 +30,9 @@ import com.ontime.meeting.service.AttendanceDeadlineService;
 import com.ontime.meeting.service.ExcuseRequestService;
 import com.ontime.meeting.service.MeetingEventHub;
 import com.ontime.meeting.service.MeetingEventRelay;
+import com.ontime.meeting.domain.AttendanceStatus;
+import com.ontime.meeting.dto.AttendanceChangedEvent;
+import com.ontime.meeting.dto.MeetingEventMessage;
 import com.ontime.support.DatabaseCleaner;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
@@ -47,6 +52,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -105,6 +112,7 @@ class MeetingEventStreamTest {
   @Autowired private GroupMemberService groupMemberService;
   @Autowired private MeetingGroupService meetingGroupService;
   @Autowired private MeetingEventHub hub;
+  @Autowired private MeetingEventRelay relay;
   @MockitoSpyBean private FineChargeService fineChargeService;
 
   private final HttpClient http = HttpClient.newHttpClient();
@@ -224,8 +232,19 @@ class MeetingEventStreamTest {
         .toEntity(String.class);
   }
 
-  /** 다른 인스턴스가 보낸 것처럼 Redis 채널에 표시 이벤트를 직접 보낸다. */
+  /**
+   * 표시 이벤트를 실제 이벤트와 같은 발행 큐({@link MeetingEventRelay#publish})로 보낸다. 큐는 스레드 하나라, 앞서 커밋된
+   * 변경의 이벤트가 있었다면 표시보다 먼저 나간다.
+   */
   private void sendMarker(Long meetingId, Long userId) {
+    relay.publish(
+        MeetingEventMessage.attendance(
+            meetingId,
+            new AttendanceChangedEvent(userId, AttendanceStatus.MOVING, null, null, 999L)));
+  }
+
+  /** 다른 인스턴스가 보낸 것처럼 Redis 채널에 표시 이벤트를 직접 보낸다. */
+  private void sendRawMarker(Long meetingId, Long userId) {
     redis.convertAndSend(
         MeetingEventRelay.CHANNEL,
         "{\"type\":\"ATTENDANCE\",\"meetingId\":" + meetingId + ",\"attendance\":{\"userId\":"
@@ -269,25 +288,50 @@ class MeetingEventStreamTest {
   @Test
   @DisplayName("그룹 멤버가 아니면 연결 토큰 발급은 403 NOT_GROUP_MEMBER")
   void issueTicket_outsider_forbidden() {
-    assertError(issueTicket(outsider, meeting.getId()), 403, "NOT_GROUP_MEMBER");
+    // when
+    ResponseEntity<String> response = issueTicket(outsider, meeting.getId());
+
+    // then
+    assertError(response, 403, "NOT_GROUP_MEMBER");
+    assertThat(redis.keys("meeting:event-ticket:*")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("삭제된 그룹의 회차는 멤버가 아니어도 404 MEETING_NOT_FOUND 가 먼저다")
+  void issueTicket_outsiderOnDeletedGroupMeeting_notFound() {
+    // given
+    meetingGroupService.delete(owner.getId(), group.getId());
+
+    // when
+    ResponseEntity<String> response = issueTicket(outsider, meeting.getId());
+
+    // then
+    assertError(response, 404, "MEETING_NOT_FOUND");
     assertThat(redis.keys("meeting:event-ticket:*")).isEmpty();
   }
 
   @Test
   @DisplayName("없는 회차의 연결 토큰 발급은 404 MEETING_NOT_FOUND")
   void issueTicket_unknownMeeting_notFound() {
-    assertError(issueTicket(member, 999_999L), 404, "MEETING_NOT_FOUND");
+    // when
+    ResponseEntity<String> response = issueTicket(member, 999_999L);
+
+    // then
+    assertError(response, 404, "MEETING_NOT_FOUND");
+    assertThat(redis.keys("meeting:event-ticket:*")).isEmpty();
   }
 
   @Test
   @DisplayName("액세스 토큰 없이 연결 토큰을 발급받을 수 없다")
   void issueTicket_noAccessToken_unauthorized() {
+    // when
     ResponseEntity<String> response =
         rest.post()
             .uri("/api/v1/meetings/{id}/event-tickets", meeting.getId())
             .retrieve()
             .toEntity(String.class);
 
+    // then
     assertError(response, 401, "UNAUTHORIZED");
   }
 
@@ -323,13 +367,16 @@ class MeetingEventStreamTest {
     assertThat(original.status()).isEqualTo(200);
   }
 
-  @Test
-  @DisplayName("연결 토큰이 없거나 발급하지 않은 값이면 401 MEETING_EVENT_TICKET_INVALID")
-  void connect_missingOrUnknownTicket_unauthorized() {
-    assertError(getStream(meeting.getId(), ""), 401, "MEETING_EVENT_TICKET_INVALID");
-    assertError(getStream(meeting.getId(), "?ticket="), 401, "MEETING_EVENT_TICKET_INVALID");
-    assertError(
-        getStream(meeting.getId(), "?ticket=not-issued"), 401, "MEETING_EVENT_TICKET_INVALID");
+  @ParameterizedTest(name = "쿼리 \"{0}\"")
+  @ValueSource(strings = {"", "?ticket=", "?ticket=not-issued"})
+  @DisplayName("연결 토큰이 없거나, 비었거나, 발급하지 않은 값이면 401 MEETING_EVENT_TICKET_INVALID")
+  void connect_missingOrUnknownTicket_unauthorized(String query) {
+    // when
+    ResponseEntity<String> response = getStream(meeting.getId(), query);
+
+    // then
+    assertError(response, 401, "MEETING_EVENT_TICKET_INVALID");
+    assertThat(hub.connectionCount(meeting.getId())).isZero();
   }
 
   @Test
@@ -380,6 +427,25 @@ class MeetingEventStreamTest {
     assertThat(snapshot.get("attendances")).hasSize(2);
     assertThat(snapshot.get("attendances").get(0).get("version").asLong()).isZero();
     assertThat(hub.connectionCount(meeting.getId())).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("출발한 뒤 연결하면 snapshot 의 그 참석 행 version 은 출발 이벤트와 같은 1 이다")
+  void connect_afterDepart_snapshotHasCommittedVersion() throws Exception {
+    // given
+    clock.setInstant(BUTTON_OPEN);
+    post(member, "/api/v1/meetings/" + meeting.getId() + "/depart", "");
+
+    // when
+    SseTestClient client = open(meeting.getId(), ticket(owner, meeting.getId()));
+
+    // then
+    JsonNode attendances = json(client.next().data()).get("attendances");
+    JsonNode memberRow = attendances.get(1);
+    assertThat(memberRow.get("userId").asLong()).isEqualTo(member.getId());
+    assertThat(memberRow.get("status").asString()).isEqualTo("MOVING");
+    assertThat(memberRow.get("version").asLong()).isEqualTo(1L);
+    assertThat(attendances.get(0).get("version").asLong()).isZero();
   }
 
   @Test
@@ -511,6 +577,7 @@ class MeetingEventStreamTest {
     // then
     assertThat(response.getStatusCode().value()).isEqualTo(200);
     assertThat(json(response.getBody()).get("status").asString()).isEqualTo("MOVING");
+    verify(redis, timeout(5_000)).convertAndSend(eq(MeetingEventRelay.CHANNEL), anyString());
     assertThat(
             attendanceRepository
                 .findWithUserByMeetingIdAndUserId(meeting.getId(), member.getId())
@@ -598,6 +665,22 @@ class MeetingEventStreamTest {
         .containsOnly("READY");
   }
 
+  @Test
+  @DisplayName("다른 회차가 CLOSED 되어도 내 스트림은 닫히지 않고 그 이벤트를 받지 않는다")
+  void otherMeetingClosed_streamStaysOpen() throws Exception {
+    // given
+    SseTestClient client = connected(owner, meeting);
+    clock.setInstant(ABSENT_FROM);
+
+    // when
+    attendanceDeadlineService.process(otherMeeting.getId(), ABSENT_FROM);
+    sendMarker(meeting.getId(), member.getId());
+
+    // then
+    assertMarker(client.next());
+    assertThat(hub.connectionCount(meeting.getId())).isEqualTo(1);
+  }
+
   // ---- resync ----
 
   @Test
@@ -614,6 +697,22 @@ class MeetingEventStreamTest {
     Event event = client.next();
     assertThat(event.name()).isEqualTo("resync");
     assertThat(json(event.data()).get("meetingId").asLong()).isEqualTo(meeting.getId());
+    assertThat(client.next()).isEqualTo(SseTestClient.END);
+  }
+
+  @Test
+  @DisplayName("이름 없이 규칙만 바꿔도 resync 를 보내고 서버가 스트림을 닫는다")
+  void updateRulesOnly_sendsResyncAndEnds() throws Exception {
+    // given
+    SseTestClient client = connected(member, meeting);
+    UpdateMeetingGroupRequest graceOnly =
+        new UpdateMeetingGroupRequest(null, null, null, null, 10, null, null, null, null, null);
+
+    // when
+    meetingGroupService.update(owner.getId(), group.getId(), graceOnly);
+
+    // then
+    assertThat(client.next().name()).isEqualTo("resync");
     assertThat(client.next()).isEqualTo(SseTestClient.END);
   }
 
@@ -682,7 +781,7 @@ class MeetingEventStreamTest {
     SseTestClient client = connected(member, meeting);
 
     // when
-    sendMarker(meeting.getId(), owner.getId());
+    sendRawMarker(meeting.getId(), owner.getId());
 
     // then
     Event event = client.next();
@@ -699,22 +798,38 @@ class MeetingEventStreamTest {
     // when
     redis.convertAndSend(MeetingEventRelay.CHANNEL, "{not json");
     redis.convertAndSend(MeetingEventRelay.CHANNEL, "{\"meetingId\":" + meeting.getId() + "}");
-    sendMarker(meeting.getId(), member.getId());
+    sendRawMarker(meeting.getId(), member.getId());
 
     // then
     assertMarker(client.next());
   }
 
   @Test
-  @DisplayName("하트비트는 SSE 주석 줄로 온다")
-  void heartbeat_sendsCommentLine() throws Exception {
+  @DisplayName("하트비트는 설정 간격(테스트 200ms)마다 저절로 SSE 주석 줄로 온다")
+  void heartbeat_sentPeriodically_asCommentLine() throws Exception {
     // given
     SseTestClient client = connected(member, meeting);
 
-    // when
-    hub.sendHeartbeats();
-
-    // then
+    // when, then: sendHeartbeats 를 직접 부르지 않는다.
     assertThat(client.nextHeartbeat().data()).isEqualTo("heartbeat");
+    assertThat(client.nextHeartbeat().data()).isEqualTo("heartbeat");
+  }
+
+  @Test
+  @DisplayName("클라이언트가 끊으면 다음 쓰기(하트비트)에서 연결을 목록에서 지운다")
+  void clientDisconnect_connectionRemoved() throws Exception {
+    // given
+    SseTestClient client = connected(member, meeting);
+    assertThat(hub.connectionCount(meeting.getId())).isEqualTo(1);
+
+    // when
+    client.close();
+
+    // then: 끊김은 쓰기에서 드러나므로 하트비트 몇 번 안에 지워진다.
+    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+    while (hub.connectionCount(meeting.getId()) > 0 && System.nanoTime() < deadline) {
+      Thread.sleep(100);
+    }
+    assertThat(hub.connectionCount(meeting.getId())).isZero();
   }
 }

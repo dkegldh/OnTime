@@ -2,12 +2,17 @@ package com.ontime.meeting.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ontime.meeting.config.MeetingEventProperties;
 import com.ontime.meeting.domain.AttendanceStatus;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.AttendanceChangedEvent;
 import com.ontime.meeting.dto.MeetingEventMessage;
 import com.ontime.meeting.dto.MeetingStatusChangedEvent;
+import static org.assertj.core.api.Assertions.assertThatCode;
+
 import java.io.IOException;
+import java.time.Duration;
+import java.util.function.Consumer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +38,11 @@ class MeetingEventHubTest {
 
   @BeforeEach
   void setUp() {
-    hub = new MeetingEventHub(objectMapper);
+    hub =
+        new MeetingEventHub(
+            objectMapper,
+            new MeetingEventProperties(
+                Duration.ofSeconds(15), Duration.ofMinutes(30), Duration.ofSeconds(15)));
   }
 
   /** 보낸 이벤트 이름과 완료 여부를 기록한다. {@code failOnSend} 면 보내기가 IOException 으로 실패한다(클라이언트 종료). */
@@ -41,6 +50,18 @@ class MeetingEventHubTest {
     final List<String> names = new ArrayList<>();
     boolean completed;
     boolean failOnSend;
+    Runnable timeoutCallback;
+    Consumer<Throwable> errorCallback;
+
+    @Override
+    public synchronized void onTimeout(Runnable callback) {
+      timeoutCallback = callback;
+    }
+
+    @Override
+    public synchronized void onError(Consumer<Throwable> callback) {
+      errorCallback = callback;
+    }
 
     @Override
     public void send(SseEventBuilder builder) throws IOException {
@@ -162,20 +183,94 @@ class MeetingEventHubTest {
   }
 
   @Test
-  @DisplayName("하트비트가 실패한 연결도 목록에서 지운다. snapshot 전 연결에는 하트비트를 보내지 않는다")
-  void heartbeat_failureRemoves_pendingSkipped() {
+  @DisplayName("하트비트가 실패한 연결은 목록에서 지운다")
+  void heartbeat_sendFails_removesConnection() {
     // given
-    RecordingEmitter started = new RecordingEmitter();
-    RecordingEmitter pending = new RecordingEmitter();
-    hub.register(MEETING_ID, GROUP_ID, started).start(Map.of(), false);
-    hub.register(MEETING_ID, GROUP_ID, pending);
-    started.failOnSend = true;
+    RecordingEmitter emitter = new RecordingEmitter();
+    hub.register(MEETING_ID, GROUP_ID, emitter).start(Map.of(), false);
+    emitter.failOnSend = true;
 
     // when
     hub.sendHeartbeats();
 
     // then
-    assertThat(hub.connectionCount(MEETING_ID)).isEqualTo(1);
+    assertThat(hub.connectionCount(MEETING_ID)).isZero();
+  }
+
+  @Test
+  @DisplayName("snapshot 전 연결에는 하트비트를 보내지 않는다")
+  void heartbeat_beforeSnapshot_skipped() {
+    // given
+    RecordingEmitter pending = new RecordingEmitter();
+    hub.register(MEETING_ID, GROUP_ID, pending);
+
+    // when
+    hub.sendHeartbeats();
+
+    // then
     assertThat(pending.names).isEmpty();
+    assertThat(hub.connectionCount(MEETING_ID)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("다른 회차의 CLOSED 는 보내지 않고 내 연결을 닫지 않는다")
+  void meetingEvent_otherMeeting_notSentAndConnectionOpen() {
+    // given
+    RecordingEmitter emitter = new RecordingEmitter();
+    hub.register(MEETING_ID, GROUP_ID, emitter).start(Map.of(), false);
+
+    // when
+    hub.onMessage(
+        objectMapper.writeValueAsString(
+            MeetingEventMessage.meeting(new MeetingStatusChangedEvent(200L, MeetingStatus.CLOSED))));
+
+    // then
+    assertThat(emitter.names).containsExactly("snapshot");
+    assertThat(emitter.completed).isFalse();
+    assertThat(hub.connectionCount(MEETING_ID)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("연결 시간이 지나면(timeout 콜백) 서버가 닫고 목록에서 지운다")
+  void register_onTimeout_closesAndRemoves() {
+    // given
+    RecordingEmitter emitter = new RecordingEmitter();
+    hub.register(MEETING_ID, GROUP_ID, emitter).start(Map.of(), false);
+
+    // when
+    emitter.timeoutCallback.run();
+
+    // then
+    assertThat(emitter.completed).isTrue();
+    assertThat(hub.connectionCount(MEETING_ID)).isZero();
+  }
+
+  @Test
+  @DisplayName("연결 오류(error 콜백)가 나면 목록에서 지운다")
+  void register_onError_removes() {
+    // given
+    RecordingEmitter emitter = new RecordingEmitter();
+    hub.register(MEETING_ID, GROUP_ID, emitter).start(Map.of(), false);
+
+    // when
+    emitter.errorCallback.accept(new IOException("끊김"));
+
+    // then
+    assertThat(hub.connectionCount(MEETING_ID)).isZero();
+  }
+
+  @Test
+  @DisplayName("읽을 수 없는 JSON 이나 종류가 없는 메시지는 던지지 않고 버리며, 연결은 다음 이벤트를 받는다")
+  void onMessage_invalid_ignoredAndConnectionKeepsReceiving() {
+    // given
+    RecordingEmitter emitter = new RecordingEmitter();
+    hub.register(MEETING_ID, GROUP_ID, emitter).start(Map.of(), false);
+
+    // when, then
+    assertThatCode(() -> hub.onMessage("{not json")).doesNotThrowAnyException();
+    assertThatCode(() -> hub.onMessage("{\"meetingId\":" + MEETING_ID + "}"))
+        .doesNotThrowAnyException();
+    hub.onMessage(attendanceMessage(1));
+    assertThat(emitter.names).containsExactly("snapshot", "attendance");
   }
 }
