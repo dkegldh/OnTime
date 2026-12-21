@@ -32,14 +32,14 @@ public record MeetingDetailResponse(
     long fineAmount,
     @Nullable String penaltyText,
     @Nullable AttendanceStatus myStatus,
-    List<AttendanceResponse> attendances) {
+    List<MeetingAttendanceResponse> attendances) {
 
   public static MeetingDetailResponse of(
-      Meeting meeting, Long userId, List<AttendanceResponse> attendances) {
+      Meeting meeting, Long userId, List<MeetingAttendanceResponse> attendances) {
     AttendanceStatus myStatus =
         attendances.stream()
             .filter(a -> Objects.equals(a.userId(), userId))
-            .map(AttendanceResponse::status)
+            .map(MeetingAttendanceResponse::status)
             .findFirst()
             .orElse(null);
     return new MeetingDetailResponse(

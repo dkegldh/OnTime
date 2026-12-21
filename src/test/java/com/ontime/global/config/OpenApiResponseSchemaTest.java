@@ -2,6 +2,7 @@ package com.ontime.global.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.ontime.TestcontainersConfiguration;
 import com.ontime.fine.domain.FineLedger;
@@ -27,6 +28,7 @@ import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import com.ontime.user.domain.User;
 import com.ontime.user.repository.UserRepository;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayDeque;
@@ -85,7 +87,9 @@ class OpenApiResponseSchemaTest {
               Map.entry("FineSummaryResponse", Set.of("penaltyText")),
               Map.entry("GroupMemberSummary", Set.of("profileImageUrl")),
               Map.entry("InviteCodeResponse", Set.of()),
+              Map.entry("MeetingAttendanceResponse", Set.of("profileImageUrl", "departedAt", "arrivedAt")),
               Map.entry("MeetingDetailResponse", Set.of("penaltyText", "myStatus")),
+              Map.entry("MeetingEventTicketResponse", Set.of()),
               Map.entry("MeetingGroupResponse", Set.of("endDate", "daysOfWeek", "penaltyText")),
               Map.entry("MeetingGroupSummary", Set.of("nextMeetingId", "nextMeetingAt")),
               Map.entry("MeetingSummary", Set.of("myStatus")),
@@ -373,6 +377,21 @@ class OpenApiResponseSchemaTest {
     return objectMapper.readTree(result.getResponse().getContentAsString());
   }
 
+  private JsonNode postJson(String uri, User user, String body, int status) throws Exception {
+    MvcResult result =
+        mockMvc
+            .perform(
+                post(uri)
+                    .header(
+                        HttpHeaders.AUTHORIZATION,
+                        "Bearer " + jwtProvider.issue(user.getId()).token())
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content(body))
+            .andReturn();
+    assertThat(result.getResponse().getStatus()).as(uri).isEqualTo(status);
+    return objectMapper.readTree(result.getResponse().getContentAsString());
+  }
+
   /**
    * 응답 JSON 을 스키마와 나란히 따라가며 값이 null 인 필드를 {@code 스키마.필드} 로 모은다. 명세에 없는 필드가 오면
    * 실패한다.
@@ -462,6 +481,26 @@ class OpenApiResponseSchemaTest {
     collectNulls(
         getJson(groupPath + "/fine-ledger", owner), "CursorResponseFineLedgerItem", nulls);
     collectNulls(getJson("/api/v1/places?query=gangnam", owner), "PlaceSearchResponse", nulls);
+    String meetingPath = "/api/v1/meetings/" + meeting.getId();
+    collectNulls(
+        postJson(meetingPath + "/event-tickets", member, "", 201),
+        "MeetingEventTicketResponse",
+        nulls);
+    //   출발/도착 응답(AttendanceResponse): 출발만 한 멤버(도착 시각 없음), 출발 없이 도착한 멤버(출발 시각 없음).
+    //   상세를 읽은 뒤에 바꿔 위의 READY 행 null 은 그대로 본다.
+    User arriver = userRepository.save(User.create("도착"));
+    groupMemberRepository.save(GroupMember.member(group, arriver));
+    attendanceRepository.save(Attendance.ready(meeting, arriver));
+    clock.setInstant(Instant.parse("2026-12-04T09:30:00Z"));
+    collectNulls(postJson(meetingPath + "/depart", member, "", 200), "AttendanceResponse", nulls);
+    collectNulls(
+        postJson(
+            meetingPath + "/arrive",
+            arriver,
+            "{\"latitude\":" + LAT + ",\"longitude\":" + LNG + "}",
+            200),
+        "AttendanceResponse",
+        nulls);
 
     // then
     assertThat(nulls).isEqualTo(flatten(EXPECTED_NULLABLE));

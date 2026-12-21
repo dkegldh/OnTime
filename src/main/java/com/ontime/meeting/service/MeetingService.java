@@ -13,6 +13,7 @@ import com.ontime.meeting.domain.Meeting;
 import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.ArriveRequest;
 import com.ontime.meeting.dto.AttendanceResponse;
+import com.ontime.meeting.dto.MeetingAttendanceResponse;
 import com.ontime.meeting.dto.MeetingDetailResponse;
 import com.ontime.meeting.dto.MeetingSummary;
 import com.ontime.meeting.dto.NextMeeting;
@@ -44,6 +45,7 @@ public class MeetingService {
   private final MeetingRepository meetingRepository;
   private final AttendanceRepository attendanceRepository;
   private final GroupMembershipReader groupMembershipReader;
+  private final MeetingEventPublisher meetingEventPublisher;
   private final Clock clock;
 
   /** 일회성 그룹의 회차를 만들고 방장을 READY로 등록한다. */
@@ -141,6 +143,19 @@ public class MeetingService {
         .collect(Collectors.toMap(NextMeeting::groupId, Function.identity()));
   }
 
+  /**
+   * 그룹의 규칙·멤버가 바뀌었거나 그룹이 삭제됐음을 실시간 연결에 알린다. 그 그룹 회차의 연결은 상세를 다시 받는다({@code
+   * resync}). group 서비스가 바꾼 트랜잭션 안에서 호출하고, 커밋된 뒤에만 나간다.
+   */
+  public void notifyGroupChanged(Long groupId) {
+    meetingEventPublisher.groupChanged(groupId);
+  }
+
+  /** 회차 멤버 검사 후 회차의 그룹 id. 검사와 에러는 {@link #get} 과 같다. 실시간 연결 토큰 발급·연결이 쓴다. */
+  public Long getGroupIdForMember(Long userId, Long meetingId) {
+    return getMeetingForMember(userId, meetingId).getGroup().getId();
+  }
+
   /** 그룹의 회차 목록. 그룹이 없거나 삭제됐으면 {@code GROUP_NOT_FOUND}, 멤버가 아니면 {@code NOT_GROUP_MEMBER}. */
   public CursorResponse<MeetingSummary> list(Long userId, Long groupId, Long cursor, int size) {
     groupMembershipReader.getMembership(userId, groupId);
@@ -156,7 +171,7 @@ public class MeetingService {
    */
   public MeetingDetailResponse get(Long userId, Long meetingId) {
     Meeting meeting = getMeetingForMember(userId, meetingId);
-    List<AttendanceResponse> attendances =
+    List<MeetingAttendanceResponse> attendances =
         attendanceRepository.findResponsesByMeetingId(meetingId);
     return MeetingDetailResponse.of(meeting, userId, attendances);
   }
@@ -172,7 +187,7 @@ public class MeetingService {
   public AttendanceResponse depart(Long userId, Long meetingId) {
     Attendance attendance = getMyAttendance(userId, meetingId);
     attendance.depart(Instant.now(clock));
-    return AttendanceResponse.from(attendance);
+    return changed(attendance);
   }
 
   /**
@@ -185,6 +200,15 @@ public class MeetingService {
   public AttendanceResponse arrive(Long userId, Long meetingId, ArriveRequest request) {
     Attendance attendance = getMyAttendance(userId, meetingId);
     attendance.arrive(Instant.now(clock), request.latitude(), request.longitude());
+    return changed(attendance);
+  }
+
+  /**
+   * 바꾼 참석 행을 실시간 연결에 알린다(커밋된 뒤에 나감). flush 하지 않는다: UPDATE 는 커밋 때 나가야 행 잠금을 늦게 잡아,
+   * 스케줄러와 같은 행을 바꿀 때 먼저 커밋한 쪽이 이기는 낙관적 락 동작이 그대로다.
+   */
+  private AttendanceResponse changed(Attendance attendance) {
+    meetingEventPublisher.attendanceChanged(attendance);
     return AttendanceResponse.from(attendance);
   }
 

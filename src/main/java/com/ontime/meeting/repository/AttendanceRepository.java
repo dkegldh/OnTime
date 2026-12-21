@@ -3,7 +3,7 @@ package com.ontime.meeting.repository;
 import com.ontime.meeting.domain.Attendance;
 import com.ontime.meeting.domain.AttendanceStatus;
 import com.ontime.meeting.domain.MeetingStatus;
-import com.ontime.meeting.dto.AttendanceResponse;
+import com.ontime.meeting.dto.MeetingAttendanceResponse;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -18,13 +18,13 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
   /** 회차의 멤버별 참석 상태를 등록 순으로. 사용자 정보까지 한 쿼리로 읽어 N+1이 없다. */
   @Query(
       """
-      select new com.ontime.meeting.dto.AttendanceResponse(
-          u.id, u.nickname, u.profileImageUrl, a.status, a.departedAt, a.arrivedAt)
+      select new com.ontime.meeting.dto.MeetingAttendanceResponse(
+          u.id, u.nickname, u.profileImageUrl, a.status, a.departedAt, a.arrivedAt, a.version)
       from Attendance a join a.user u
       where a.meeting.id = :meetingId
       order by a.id asc
       """)
-  List<AttendanceResponse> findResponsesByMeetingId(@Param("meetingId") Long meetingId);
+  List<MeetingAttendanceResponse> findResponsesByMeetingId(@Param("meetingId") Long meetingId);
 
   /** 회차에서 사용자의 참석 행. 응답에 사용자 정보가 필요하므로 같이 읽는다. */
   @Query(
