@@ -2,13 +2,13 @@ package com.ontime.meeting.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.ontime.meeting.dto.MeetingEventMessage;
 import java.time.Duration;
@@ -61,17 +61,22 @@ class MeetingEventRelayTest {
   }
 
   @Test
-  @DisplayName("Redis 로 보내기에 실패해도 예외를 던지지 않는다(이미 커밋된 요청을 실패시키지 않음)")
-  void send_redisFailure_doesNotThrow() {
+  @DisplayName("Redis 로 보내기가 한 번 실패해도 발행 스레드는 멈추지 않고 다음 메시지를 보낸다")
+  void send_redisFailsOnce_nextMessageStillSent() {
     // given
     willThrow(new RedisConnectionFailureException("down"))
+        .willReturn(1L)
         .given(redis)
         .convertAndSend(eq("meeting-events"), anyString());
 
-    // when, then
-    assertThatCode(() -> relay.on(new MeetingEventPublisher.GroupChanged(GROUP_ID)))
-        .doesNotThrowAnyException();
-    verify(redis, timeout(5_000)).convertAndSend(eq("meeting-events"), anyString());
+    // when
+    relay.on(new MeetingEventPublisher.GroupChanged(GROUP_ID));
+    relay.on(new MeetingEventPublisher.GroupChanged(2L));
+
+    // then
+    ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(redis, timeout(5_000).times(2)).convertAndSend(eq("meeting-events"), body.capture());
+    assertThat(body.getAllValues().get(1)).contains("\"groupId\":2");
   }
 
   @Test
@@ -79,13 +84,7 @@ class MeetingEventRelayTest {
   void send_redisHangs_callerDoesNotWait() throws Exception {
     // given
     CountDownLatch release = new CountDownLatch(1);
-    willAnswer(
-            invocation -> {
-              release.await(10, TimeUnit.SECONDS);
-              return 1L;
-            })
-        .given(redis)
-        .convertAndSend(eq("meeting-events"), anyString());
+    blockSendsUntil(release);
 
     // when, then
     assertTimeoutPreemptively(
@@ -99,12 +98,39 @@ class MeetingEventRelayTest {
   }
 
   @Test
-  @DisplayName("넣은 순서대로 보낸다")
+  @DisplayName("Redis 가 멈춰 큐가 가득 차면 새 이벤트는 예외 없이 버리고, 앞서 넣은 것만 보낸다")
+  void publish_queueFull_dropsWithoutThrowing() throws Exception {
+    // given: 보내는 중 1건 + 큐 가득
+    CountDownLatch release = new CountDownLatch(1);
+    blockSendsUntil(release);
+    relay.on(new MeetingEventPublisher.GroupChanged(GROUP_ID));
+    verify(redis, timeout(5_000)).convertAndSend(eq("meeting-events"), anyString());
+    for (int i = 0; i < MeetingEventRelay.QUEUE_CAPACITY; i++) {
+      relay.on(new MeetingEventPublisher.GroupChanged(GROUP_ID));
+    }
+
+    // when, then
+    assertThatCode(() -> relay.on(new MeetingEventPublisher.GroupChanged(999L)))
+        .doesNotThrowAnyException();
+    release.countDown();
+    ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(redis, timeout(10_000).times(MeetingEventRelay.QUEUE_CAPACITY + 1))
+        .convertAndSend(eq("meeting-events"), body.capture());
+    assertThat(body.getAllValues()).noneMatch(json -> json.contains("\"groupId\":999"));
+  }
+
+  @Test
+  @DisplayName("넣은 순서대로 보낸다(첫 보내기가 막혀 있어도 뒤 메시지가 앞지르지 않음)")
   void publish_keepsOrder() {
+    // given
+    CountDownLatch release = new CountDownLatch(1);
+    blockSendsUntil(release);
+
     // when
     for (long groupId = 1; groupId <= 20; groupId++) {
       relay.on(new MeetingEventPublisher.GroupChanged(groupId));
     }
+    release.countDown();
 
     // then
     ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
@@ -114,5 +140,16 @@ class MeetingEventRelayTest {
         .containsExactly(
             1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L, 16L, 17L, 18L, 19L,
             20L);
+  }
+
+  /** 첫 보내기를 {@code release} 가 풀릴 때까지 막는다. 그 뒤 보내기는 바로 끝난다. */
+  private void blockSendsUntil(CountDownLatch release) {
+    willAnswer(
+            invocation -> {
+              release.await(10, TimeUnit.SECONDS);
+              return 1L;
+            })
+        .given(redis)
+        .convertAndSend(eq("meeting-events"), anyString());
   }
 }

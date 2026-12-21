@@ -23,16 +23,16 @@ import com.ontime.group.repository.MeetingGroupRepository;
 import com.ontime.group.service.GroupMemberService;
 import com.ontime.group.service.MeetingGroupService;
 import com.ontime.meeting.domain.Attendance;
+import com.ontime.meeting.domain.AttendanceStatus;
 import com.ontime.meeting.domain.Meeting;
+import com.ontime.meeting.dto.AttendanceChangedEvent;
+import com.ontime.meeting.dto.MeetingEventMessage;
 import com.ontime.meeting.repository.AttendanceRepository;
 import com.ontime.meeting.repository.MeetingRepository;
 import com.ontime.meeting.service.AttendanceDeadlineService;
 import com.ontime.meeting.service.ExcuseRequestService;
 import com.ontime.meeting.service.MeetingEventHub;
 import com.ontime.meeting.service.MeetingEventRelay;
-import com.ontime.meeting.domain.AttendanceStatus;
-import com.ontime.meeting.dto.AttendanceChangedEvent;
-import com.ontime.meeting.dto.MeetingEventMessage;
 import com.ontime.support.DatabaseCleaner;
 import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
@@ -48,17 +48,20 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
@@ -566,7 +569,7 @@ class MeetingEventStreamTest {
   void depart_redisPublishFails_stillSucceeds() {
     // given
     clock.setInstant(BUTTON_OPEN);
-    doThrow(new org.springframework.data.redis.RedisConnectionFailureException("down"))
+    doThrow(new RedisConnectionFailureException("down"))
         .when(redis)
         .convertAndSend(eq(MeetingEventRelay.CHANNEL), anyString());
 
@@ -577,7 +580,14 @@ class MeetingEventStreamTest {
     // then
     assertThat(response.getStatusCode().value()).isEqualTo(200);
     assertThat(json(response.getBody()).get("status").asString()).isEqualTo("MOVING");
-    verify(redis, timeout(5_000)).convertAndSend(eq(MeetingEventRelay.CHANNEL), anyString());
+    ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+    verify(redis, timeout(5_000)).convertAndSend(eq(MeetingEventRelay.CHANNEL), sent.capture());
+    MeetingEventMessage message =
+        objectMapper.readValue(sent.getValue(), MeetingEventMessage.class);
+    assertThat(message.type()).isEqualTo(MeetingEventMessage.Type.ATTENDANCE);
+    assertThat(message.meetingId()).isEqualTo(meeting.getId());
+    assertThat(message.attendance().userId()).isEqualTo(member.getId());
+    assertThat(message.attendance().status()).isEqualTo(AttendanceStatus.MOVING);
     assertThat(
             attendanceRepository
                 .findWithUserByMeetingIdAndUserId(meeting.getId(), member.getId())
@@ -826,7 +836,7 @@ class MeetingEventStreamTest {
     client.close();
 
     // then: 끊김은 쓰기에서 드러나므로 하트비트 몇 번 안에 지워진다.
-    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     while (hub.connectionCount(meeting.getId()) > 0 && System.nanoTime() < deadline) {
       Thread.sleep(100);
     }

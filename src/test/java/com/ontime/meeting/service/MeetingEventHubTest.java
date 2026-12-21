@@ -1,6 +1,7 @@
 package com.ontime.meeting.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 import com.ontime.meeting.config.MeetingEventProperties;
 import com.ontime.meeting.domain.AttendanceStatus;
@@ -8,14 +9,12 @@ import com.ontime.meeting.domain.MeetingStatus;
 import com.ontime.meeting.dto.AttendanceChangedEvent;
 import com.ontime.meeting.dto.MeetingEventMessage;
 import com.ontime.meeting.dto.MeetingStatusChangedEvent;
-import static org.assertj.core.api.Assertions.assertThatCode;
-
 import java.io.IOException;
 import java.time.Duration;
-import java.util.function.Consumer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
