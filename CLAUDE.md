@@ -67,7 +67,7 @@ com.ontime
 │   └── common     # BaseTimeEntity, HealthController
 ├── user           # User, SocialAccount
 ├── group          # MeetingGroup, GroupMember, 초대 코드
-├── meeting        # Meeting, Attendance, 출발/도착, 지각 스케줄러
+├── meeting        # Meeting, Attendance, 출발/도착, 지각 스케줄러, 실시간 상태(SSE, Redis pub/sub)
 ├── fine           # FineLedger, 벌금 요약/내역, 면제/납부
 └── place          # 장소 검색 (외부 제공자 Nominatim 을 대신 호출, Redis 캐시·호출 제한)
 ```
