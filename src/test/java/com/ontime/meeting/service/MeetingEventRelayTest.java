@@ -95,6 +95,7 @@ class MeetingEventRelayTest {
           relay.on(new MeetingEventPublisher.GroupChanged(2L));
         });
     release.countDown();
+    verify(redis, timeout(5_000).times(2)).convertAndSend(eq("meeting-events"), anyString());
   }
 
   @Test
