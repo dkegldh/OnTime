@@ -5,13 +5,16 @@ FROM eclipse-temurin:17-jdk AS build
 WORKDIR /workspace
 
 # 빌드 설정과 Gradle wrapper 를 먼저 복사해, 소스만 바뀌면 의존성 내려받기 레이어를 다시 쓴다.
+# Gradle 배포본과 의존성을 cache mount 가 아니라 레이어 안(GRADLE_USER_HOME)에 받는다. cache mount 는 빌더 로컬에만
+# 남아, 매번 새 빌더인 CI 에서는 레이어 캐시(type=gha)로 되살아나지 않는다. 이 단계는 최종 이미지에 들어가지 않는다.
+ENV GRADLE_USER_HOME=/workspace/.gradle-home
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle gradle
-RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon dependencies > /dev/null
+RUN ./gradlew --no-daemon dependencies > /dev/null
 
 COPY src src
 # bootJar 만 실행하므로 build/libs 에는 실행 가능한 jar 하나만 생긴다. (plain jar 는 jar 태스크가 만듦)
-RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar \
+RUN ./gradlew --no-daemon bootJar \
     && cp build/libs/*.jar application.jar \
     && java -Djarmode=tools -jar application.jar extract --layers --destination extracted
 
@@ -25,6 +28,7 @@ COPY --from=build /workspace/extracted/dependencies/ ./
 COPY --from=build /workspace/extracted/spring-boot-loader/ ./
 COPY --from=build /workspace/extracted/snapshot-dependencies/ ./
 COPY --from=build /workspace/extracted/application/ ./
+COPY --chmod=755 docker/entrypoint.sh ./entrypoint.sh
 
 USER ontime
 
@@ -34,4 +38,5 @@ ENV SPRING_PROFILES_ACTIVE=prod
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
 
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "application.jar"]
+# prod 프로필이면 필수 환경 변수를 확인한 뒤 java 로 바뀐다(exec). 종료 신호는 java 가 직접 받는다.
+ENTRYPOINT ["./entrypoint.sh"]

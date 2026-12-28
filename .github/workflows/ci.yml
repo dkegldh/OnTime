@@ -69,7 +69,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # 레이어를 GitHub Actions 캐시에 저장해, 의존성이 그대로면 의존성 레이어를 다시 만들지 않습니다.
+      # 레이어를 GitHub Actions 캐시에 저장합니다. build.gradle 이 그대로면 Gradle·의존성 내려받기 레이어를 다시 쓰고 bootJar 부터 만듭니다.
       - name: Build image
         uses: docker/build-push-action@v6
         with:

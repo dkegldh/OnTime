@@ -1,5 +1,6 @@
 # 이미지 빌드에 필요한 것은 gradlew, gradle/, settings.gradle, build.gradle, src/ 뿐이다.
 # 비밀값(.env)과 로컬 빌드 결과가 빌드 컨텍스트에 들어가지 않게 뺀다.
+# .dockerignore 는 .gitignore 와 달리 루트 기준이라, 어느 경로에 있어도 빼려면 **/ 를 붙인다.
 .git
 .github
 .claude
@@ -12,7 +13,7 @@ bin
 docs
 perf
 *.md
-.env
-*.env
-application-secret.yml
+**/.env
+**/*.env
+**/application-secret.yml
 src/test
