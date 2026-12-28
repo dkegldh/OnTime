@@ -72,5 +72,5 @@
 
 ### Phase 7. 배포
 - [x] GitHub Actions CI (테스트 자동 실행) (#11: `.github/workflows/ci.yml`. `develop`·`main` 으로 가는 PR 과 두 브랜치 push 마다 `./gradlew check` 실행. Testcontainers 통합 테스트 포함, 서비스 클래스마다 라인 커버리지 80% 미만이면 실패(JaCoCo), 테스트·커버리지 리포트 7일 보관. 같은 PR 의 새 커밋은 이전 실행을 취소하고, push 는 커밋마다 검증)
-- [ ] Docker 이미지 빌드 (애플리케이션 `Dockerfile`, CI 에서 이미지 빌드)
+- [x] Docker 이미지 빌드 (애플리케이션 `Dockerfile`, CI 에서 이미지 빌드) (#103: 멀티 스테이지 `Dockerfile`, JRE 17 에서 root 아닌 사용자로 실행, 기본 `prod` 프로필(`application-prod.yaml`, 접속 정보·비밀값 모두 환경 변수). CI `image` job 이 PR·push 마다 빌드하고 `scripts/docker-smoke-test.sh` 로 PostgreSQL·Redis 와 함께 띄워 헬스 체크·`prod` 프로필·사용자·Flyway 기록을 확인. 기본 프로필 `local`, 프론트 주소 설정 누락, root 실행으로 바꾼 이미지가 모두 실패함을 확인. 레지스트리 push 는 배포 항목에서)
 - [ ] AWS EC2 + RDS 배포, CD (서버 환경 변수에 장소 검색용 `OSM_CONTACT_EMAIL` 도 넣기, #91)
