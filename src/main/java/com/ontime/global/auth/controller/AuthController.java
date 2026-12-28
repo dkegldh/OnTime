@@ -5,10 +5,8 @@ import com.ontime.global.auth.dto.IssuedTokens;
 import com.ontime.global.auth.dto.LoginCodeRequest;
 import com.ontime.global.auth.service.AuthTokenService;
 import com.ontime.global.auth.token.RefreshTokenCookies;
-import com.ontime.global.error.BusinessException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -35,23 +33,20 @@ public class AuthController {
     return withRefreshCookie(authTokenService.exchange(request.code()));
   }
 
-  @Operation(summary = "토큰 재발급", description = "리프레시 토큰 쿠키로 새 액세스 토큰과 새 리프레시 토큰 쿠키를 받는다.")
+  /**
+   * 실패(401)해도 쿠키를 지우지 않는다. 여러 탭이 재발급할 때 늦게 도착한 실패 응답이, 다른 탭이 방금 받은 새 쿠키까지 지우기 때문이다. 쓸 수
+   * 없는 쿠키가 남아도 다음 재발급이 401 을 받을 뿐이다.
+   */
+  @Operation(
+      summary = "토큰 재발급",
+      description = "리프레시 토큰 쿠키로 새 액세스 토큰과 새 리프레시 토큰 쿠키를 받는다. 방금 쓴 쿠키도 20초 동안은 받아 준다.")
   @PostMapping("/reissue")
   public ResponseEntity<AccessTokenResponse> reissue(
-      @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken,
-      HttpServletResponse response) {
-    IssuedTokens tokens;
-    try {
-      tokens = authTokenService.reissue(refreshToken);
-    } catch (BusinessException e) {
-      // 쓸 수 없는 쿠키는 지워서, 프론트가 같은 쿠키로 계속 재발급을 시도하지 않게 한다. (에러 응답에도 헤더가 남는다)
-      response.addHeader(HttpHeaders.SET_COOKIE, refreshTokenCookies.expired().toString());
-      throw e;
-    }
-    return withRefreshCookie(tokens);
+      @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken) {
+    return withRefreshCookie(authTokenService.reissue(refreshToken));
   }
 
-  @Operation(summary = "로그아웃", description = "리프레시 토큰을 폐기하고 쿠키를 지운다. 이미 로그아웃했어도 204.")
+  @Operation(summary = "로그아웃", description = "로그인 세션을 끝내고(그 세션의 모든 리프레시 토큰 무효) 쿠키를 지운다. 이미 로그아웃했어도 204.")
   @PostMapping("/logout")
   public ResponseEntity<Void> logout(
       @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken) {

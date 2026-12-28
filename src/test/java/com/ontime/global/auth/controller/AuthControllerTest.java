@@ -177,32 +177,86 @@ class AuthControllerTest {
   }
 
   @Test
-  @DisplayName("이미 쓴 리프레시 쿠키로 재발급하면 401 INVALID_REFRESH_TOKEN 이고 쿠키를 지운다")
-  void reissue_usedCookie_unauthorizedAndClearsCookie() throws Exception {
+  @DisplayName("방금 쓴 리프레시 쿠키로 유예시간 안에 다시 재발급하면(응답을 못 받은 재시도) 200 과 또 다른 새 쿠키를 받는다")
+  void reissue_usedCookieWithinGrace_issuesNewCookie() throws Exception {
     // given
     String oldRefresh = loginAndGetRefreshToken(42L);
-    mockMvc.perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)));
+    String firstNew =
+        refreshTokenOf(
+            mockMvc
+                .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse());
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(19));
 
-    // when, then
+    // when
+    MockHttpServletResponse response =
+        mockMvc
+            .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse();
+
+    // then
+    String accessToken = JsonPath.read(response.getContentAsString(), "$.accessToken");
+    assertThat(jwtProvider.verify(accessToken)).isEqualTo(42L);
+    assertThat(refreshTokenOf(response)).isNotEmpty().isNotIn(oldRefresh, firstNew);
+    assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=1209600");
+  }
+
+  @Test
+  @DisplayName("유예시간이 지난 옛 리프레시 쿠키로 재발급하면 401 INVALID_REFRESH_TOKEN 이고, 쿠키 삭제를 보내지 않는다")
+  void reissue_usedCookieAfterGrace_unauthorizedWithoutClearingCookie() throws Exception {
+    // given
+    String oldRefresh = loginAndGetRefreshToken(42L);
+    mockMvc
+        .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
+        .andExpect(status().isOk());
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(20));
+
+    // when, then: 늦게 도착한 401 이 다른 탭이 받은 새 쿠키를 지우지 않도록 Set-Cookie 가 없어야 한다
     mockMvc
         .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"))
         .andExpect(jsonPath("$.message").value("로그인이 만료됐어요. 다시 로그인해 주세요."))
-        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")))
-        .andExpect(header().string(HttpHeaders.SET_COOKIE, startsWith("refresh_token=;")));
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
   }
 
   @Test
-  @DisplayName("리프레시 쿠키 없이 재발급하면 401 INVALID_REFRESH_TOKEN")
-  void reissue_withoutCookie_unauthorized() throws Exception {
+  @DisplayName("리프레시 쿠키 없이 재발급하면 401 INVALID_REFRESH_TOKEN 이고 쿠키 삭제를 보내지 않는다")
+  void reissue_withoutCookie_unauthorizedWithoutClearingCookie() throws Exception {
     mockMvc
         .perform(post("/api/v1/auth/reissue"))
         .andExpect(status().isUnauthorized())
         .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"))
         .andExpect(jsonPath("$.message").value("로그인이 만료됐어요. 다시 로그인해 주세요."))
-        .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")))
-        .andExpect(header().string(HttpHeaders.SET_COOKIE, startsWith("refresh_token=;")));
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+  }
+
+  @Test
+  @DisplayName("재발급으로 받은 새 쿠키로 로그아웃하면, 유예시간 안이어도 옛 쿠키로 재발급할 수 없다")
+  void logout_withinGrace_oldCookieRejected() throws Exception {
+    // given
+    String oldRefresh = loginAndGetRefreshToken(42L);
+    String newRefresh =
+        refreshTokenOf(
+            mockMvc
+                .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
+                .andReturn()
+                .getResponse());
+
+    // when
+    mockMvc
+        .perform(post("/api/v1/auth/logout").cookie(refreshCookie(newRefresh)))
+        .andExpect(status().isNoContent());
+
+    // then
+    mockMvc
+        .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
   }
 
   @Test
