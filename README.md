@@ -38,7 +38,7 @@ scripts/docker-smoke-test.sh ontime-backend:local   # PostgreSQL·Redis 와 함�
   - Spring Boot 는 `@ConfigurationProperties` 로 묶는 값의 `${...}` 를 풀지 못하면 실패하지 않고 글자 그대로 넣습니다. 확인해 보니 OAuth 클라이언트 값 4개는 빠져도 애플리케이션이 떴고(`"${GOOGLE_CLIENT_ID}"` 가 클라이언트 id 가 됨), 로그인할 때에야 드러났습니다. DB 접속 정보와 JWT 키는 글자 그대로의 값이 잘못된 값이라 우연히 실패했습니다.
   - 기본값 없이 `${VAR}` 를 새로 쓰면 진입점의 `REQUIRED_ENV` 에도 넣습니다. 빠뜨리면 실행 확인 스크립트가 실패합니다.
 - CI 의 `image` job 이 PR 과 `develop`·`main` push 마다 이미지를 빌드하고 `scripts/docker-smoke-test.sh` 로 확인합니다(#103). 레지스트리에는 아직 올리지 않습니다.
-  - 정상 실행: 헬스 체크 `{"status":"ok"}`, `prod` 프로필, root 가 아닌 사용자, 저장소의 마이그레이션이 모두 적용됨(개수·마지막 버전, 실패 기록 없음), Redis 채널 `meeting-events` 구독, 스케줄러 1회 실행(`shedlock` 행), CORS 가 `FRONTEND_URL` 만 허용, 구글·카카오 인가 요청이 각 제공자로 리다이렉트, 로그에 `ERROR` 없음. 헬스 체크는 DB·Redis 를 보지 않으므로 이 항목들을 따로 확인합니다.
+  - 정상 실행: 헬스 체크 `{"status":"ok"}`, `prod` 프로필, root 가 아닌 사용자, 저장소의 마이그레이션이 모두 적용됨(개수·마지막 버전, 실패 기록 없음), Redis 채널 `meeting-events` 구독, 운영 주기 그대로 스케줄러 첫 실행(`shedlock` 행, 다음 분 0초까지 기다림), CORS 가 `FRONTEND_URL` 만 허용, 구글·카카오 인가 요청이 각 제공자로 리다이렉트, 로그에 `ERROR` 없음. 헬스 체크는 DB·Redis 를 보지 않으므로 이 항목들을 따로 확인합니다.
   - 필수 값 누락: `application.yaml`·`application-prod.yaml` 에서 기본값 없이 쓰는 `${VAR}` 를 뽑아 진입점 목록과 같은지 보고, 하나씩 빼고 띄워 진입점이 막는지 봅니다.
 
 | 환경 변수 | 필수 | 설명 |
