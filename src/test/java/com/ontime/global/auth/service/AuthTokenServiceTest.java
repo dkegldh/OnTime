@@ -8,6 +8,7 @@ import com.ontime.global.auth.dto.IssuedTokens;
 import com.ontime.global.auth.jwt.JwtProvider;
 import com.ontime.global.error.BusinessException;
 import com.ontime.global.error.ErrorCode;
+import com.ontime.support.MutableClock;
 import com.ontime.support.MutableClockConfig;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -40,13 +41,17 @@ class AuthTokenServiceTest {
   private static final int THREADS = 10;
   private static final String LOGIN_CODES = "auth:login-code:*";
   private static final String REFRESH_TOKENS = "auth:refresh-token:*";
+  private static final String USED_REFRESH_TOKENS = "auth:refresh-used:*";
+  private static final String SESSIONS = "auth:refresh-session:*";
 
   @Autowired private AuthTokenService authTokenService;
   @Autowired private JwtProvider jwtProvider;
   @Autowired private StringRedisTemplate redis;
+  @Autowired private MutableClock clock;
 
   @BeforeEach
   void setUp() {
+    clock.setInstant(MutableClockConfig.NOW);
     redis.getConnectionFactory().getConnection().serverCommands().flushAll();
   }
 
@@ -138,7 +143,7 @@ class AuthTokenServiceTest {
   }
 
   @Test
-  @DisplayName("재발급하면 같은 사용자의 새 토큰을 받고, 쓴 리프레시 토큰은 폐기되어 새 토큰만 남는다")
+  @DisplayName("재발급하면 같은 사용자의 새 토큰을 받고, 쓴 토큰은 지금 토큰에서 빠져 유예 기록(20초 TTL)으로만 남는다")
   void reissue_validToken_rotates() {
     // given
     String oldRefresh =
@@ -151,6 +156,144 @@ class AuthTokenServiceTest {
     assertThat(jwtProvider.verify(reissued.accessToken().token())).isEqualTo(42L);
     assertThat(reissued.refreshToken()).isNotEqualTo(oldRefresh);
     assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+    assertThat(redis.keys(USED_REFRESH_TOKENS)).hasSize(1);
+    assertThat(ttlSecondsOfOnlyKey(USED_REFRESH_TOKENS)).isBetween(15L, 20L);
+  }
+
+  @Test
+  @DisplayName("재사용 유예시간은 20초다")
+  void refreshReuseGrace_isTwentySeconds() {
+    assertThat(AuthTokenService.REFRESH_REUSE_GRACE).isEqualTo(Duration.ofSeconds(20));
+  }
+
+  @Test
+  @DisplayName("쓴 리프레시 토큰도 처음 바꾼 뒤 19초(유예 끝 1초 전)에는 같은 사용자의 새 토큰으로 재발급된다")
+  void reissue_usedTokenOneSecondBeforeGraceEnd_succeeds() {
+    // given
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    String firstNew = authTokenService.reissue(oldRefresh).refreshToken();
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(19));
+
+    // when
+    IssuedTokens again = authTokenService.reissue(oldRefresh);
+
+    // then
+    assertThat(jwtProvider.verify(again.accessToken().token())).isEqualTo(42L);
+    assertThat(again.refreshToken()).isNotIn(oldRefresh, firstNew);
+  }
+
+  @Test
+  @DisplayName("쓴 리프레시 토큰은 처음 바꾼 뒤 20초 정각부터 INVALID_REFRESH_TOKEN 이고, 새 토큰은 그대로 쓸 수 있다")
+  void reissue_usedTokenAtGraceEnd_rejected() {
+    // given
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    String newRefresh = authTokenService.reissue(oldRefresh).refreshToken();
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(20));
+
+    // when, then
+    assertRejected(() -> authTokenService.reissue(oldRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertThat(jwtProvider.verify(authTokenService.reissue(newRefresh).accessToken().token()))
+        .isEqualTo(42L);
+  }
+
+  @Test
+  @DisplayName("유예 중에 옛 토큰을 다시 써도 유예는 처음 바꾼 시각부터 20초로 늘어나지 않는다")
+  void reissue_reuseWithinGrace_doesNotExtendGrace() {
+    // given: 0초에 바꾸고 10초에 옛 토큰을 한 번 더 씀
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    authTokenService.reissue(oldRefresh);
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(10));
+    authTokenService.reissue(oldRefresh);
+
+    // when, then: 10초 + 20초가 아니라 0초 + 20초에 끝난다
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(20));
+    assertRejected(() -> authTokenService.reissue(oldRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
+  }
+
+  @Test
+  @DisplayName("유예 중 옛 토큰으로 받은 새 토큰도 다음 재발급에 쓸 수 있다")
+  void reissue_tokenIssuedDuringGrace_isUsable() {
+    // given
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    authTokenService.reissue(oldRefresh);
+    String fromGrace = authTokenService.reissue(oldRefresh).refreshToken();
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(60));
+
+    // when
+    IssuedTokens next = authTokenService.reissue(fromGrace);
+
+    // then
+    assertThat(jwtProvider.verify(next.accessToken().token())).isEqualTo(42L);
+  }
+
+  @Test
+  @DisplayName("재발급하면 세션 유효기간이 다시 14일로 늘어난다")
+  void reissue_extendsSessionTtl() {
+    // given: 세션이 곧 끝나는 상태
+    String refresh = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    String session = redis.keys(SESSIONS).iterator().next();
+    redis.expire(session, Duration.ofSeconds(100));
+
+    // when
+    authTokenService.reissue(refresh);
+
+    // then
+    assertThat(ttlSecondsOfOnlyKey(SESSIONS)).isBetween(1_209_590L, 1_209_600L);
+  }
+
+  @Test
+  @DisplayName("Redis 에는 리프레시 토큰 원문을 키에도 값에도 저장하지 않는다(유예 기록 포함)")
+  void reissue_doesNotStoreRawTokens() {
+    // given
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+
+    // when
+    String newRefresh = authTokenService.reissue(oldRefresh).refreshToken();
+
+    // then
+    for (String key : redis.keys("auth:*")) {
+      String value = redis.opsForValue().get(key);
+      assertThat(key).doesNotContain(oldRefresh, newRefresh);
+      assertThat(value).doesNotContain(oldRefresh, newRefresh);
+    }
+  }
+
+  @Test
+  @DisplayName("재발급으로 받은 새 토큰으로 로그아웃하면, 유예시간 안이어도 옛 토큰으로 재발급할 수 없다")
+  void logout_withNewTokenWithinGrace_oldTokenRejected() {
+    // given
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    String newRefresh = authTokenService.reissue(oldRefresh).refreshToken();
+
+    // when
+    authTokenService.logout(newRefresh);
+
+    // then
+    assertRejected(() -> authTokenService.reissue(oldRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertRejected(() -> authTokenService.reissue(newRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertThat(redis.keys(SESSIONS)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("응답을 못 받아 옛 토큰만 가진 채 로그아웃해도 세션이 끝나, 받지 못한 새 토큰도 쓸 수 없다")
+  void logout_withUsedTokenWithinGrace_endsWholeSession() {
+    // given
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    String lostNewRefresh = authTokenService.reissue(oldRefresh).refreshToken();
+
+    // when
+    authTokenService.logout(oldRefresh);
+
+    // then
+    assertRejected(
+        () -> authTokenService.reissue(lostNewRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
     assertRejected(() -> authTokenService.reissue(oldRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
   }
 
@@ -247,8 +390,8 @@ class AuthTokenServiceTest {
   }
 
   @Test
-  @DisplayName("같은 리프레시 토큰으로 동시에 10번 재발급하면 1번만 성공하고 나머지는 INVALID_REFRESH_TOKEN, 남는 토큰은 1개다")
-  void reissue_sameTokenConcurrently_onlyOneSucceeds() throws Exception {
+  @DisplayName("같은 리프레시 토큰으로 동시에 10번 재발급(여러 탭)하면 모두 같은 사용자의 서로 다른 새 토큰을 받고, 로그아웃 한 번에 모두 무효가 된다")
+  void reissue_sameTokenConcurrently_allSucceedInOneSession() throws Exception {
     // given
     String refresh = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
 
@@ -256,11 +399,23 @@ class AuthTokenServiceTest {
     List<Object> results = runConcurrently(() -> authTokenService.reissue(refresh));
 
     // then
-    assertThat(countByKind(results))
-        .containsOnlyKeys("OK", ErrorCode.INVALID_REFRESH_TOKEN)
-        .containsEntry("OK", 1)
-        .containsEntry(ErrorCode.INVALID_REFRESH_TOKEN, THREADS - 1);
-    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(1);
+    assertThat(countByKind(results)).containsOnlyKeys("OK").containsEntry("OK", THREADS);
+    List<String> newTokens =
+        results.stream().map(result -> ((IssuedTokens) result).refreshToken()).toList();
+    assertThat(newTokens).doesNotHaveDuplicates().doesNotContain(refresh);
+    for (Object result : results) {
+      assertThat(jwtProvider.verify(((IssuedTokens) result).accessToken().token()))
+          .isEqualTo(42L);
+    }
+    assertThat(redis.keys(REFRESH_TOKENS)).hasSize(THREADS);
+    assertThat(redis.keys(SESSIONS)).hasSize(1);
+
+    // 어느 탭의 토큰으로 로그아웃해도 갈라진 토큰과 옛 토큰이 모두 무효
+    authTokenService.logout(newTokens.get(0));
+    for (String token : newTokens) {
+      assertRejected(() -> authTokenService.reissue(token), ErrorCode.INVALID_REFRESH_TOKEN);
+    }
+    assertRejected(() -> authTokenService.reissue(refresh), ErrorCode.INVALID_REFRESH_TOKEN);
   }
 
   @Test
