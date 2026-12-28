@@ -3,6 +3,7 @@ package com.ontime.global.auth.token;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>{@code auth:refresh-token:{SHA-256(토큰)}} → {@code {userId}:{sessionId}}, TTL 리프레시 유효기간. 지금 쓸 수 있는
  *       토큰이다.
- *   <li>{@code auth:refresh-used:{SHA-256(토큰)}} → {@code {userId}:{sessionId}:{바꾼 시각 epoch ms}}, TTL 유예시간. 방금
+ *   <li>{@code auth:refresh-used:{SHA-256(토큰)}} → {@code {userId}:{sessionId}:{바꾼 시각 epoch µs}}, TTL 유예시간. 방금
  *       바꾼 토큰이다. 동시 재발급이나 응답을 받지 못한 재시도를 유예시간 동안 받아 준다.
  *   <li>{@code auth:refresh-session:{sessionId}} → {@code {userId}}, TTL 리프레시 유효기간(재발급마다 연장). 로그아웃하면
  *       지워서, 그 세션에서 나온 토큰(바꾸기 전 토큰, 동시 재발급으로 갈라진 토큰 포함)을 모두 쓸 수 없게 한다.
@@ -38,14 +39,16 @@ public class RefreshTokenStore {
   /**
    * 지금 토큰이면 꺼내며 지우고 유예 기록을 남긴 뒤 {@code userId:sessionId} 를, 방금 바꾼 토큰이면 유예 기록 {@code
    * userId:sessionId:바꾼 시각} 을, 둘 다 아니면 nil 을 돌려준다. 유예 기록은 처음 바꿀 때만 만들므로, 유예 중에 다시 써도 유예가
-   * 늘어나지 않는다.
+   * 늘어나지 않는다. 세션이 없는 이전 형식 값({@code userId} 만)은 지우기만 하고 유예 기록을 만들지 않는다.
    */
   private static final RedisScript<String> USE =
       new DefaultRedisScript<>(
           """
           local current = redis.call('GETDEL', KEYS[1])
           if current then
-            redis.call('SET', KEYS[2], current .. ':' .. ARGV[1], 'PX', ARGV[2])
+            if string.find(current, ':', 1, true) then
+              redis.call('SET', KEYS[2], current .. ':' .. ARGV[1], 'PX', ARGV[2])
+            end
             return current
           end
           return redis.call('GET', KEYS[2])
@@ -95,7 +98,7 @@ public class RefreshTokenStore {
         redis.execute(
             USE,
             List.of(currentKey(token), USED_PREFIX + hash(token)),
-            String.valueOf(now.toEpochMilli()),
+            String.valueOf(epochMicros(now)),
             String.valueOf(grace.toMillis()));
     return parse(value);
   }
@@ -108,6 +111,9 @@ public class RefreshTokenStore {
   /**
    * 토큰이 속한 세션을 끝낸다(로그아웃). 지금 토큰이든 유예 중인 바꾼 토큰이든 세션을 찾아 지우므로, 그 세션의 다른 토큰도 모두 쓸 수 없다.
    * 모르는 토큰이면 아무것도 하지 않는다.
+   *
+   * <p>한계: 바꾼 지 유예시간이 지난 옛 토큰으로는 세션을 찾지 못한다(유예 기록이 없음). 재발급 응답을 받지 못한 채 유예가 지나 로그아웃하면,
+   * 받지 못한 새 토큰의 세션은 만료(최대 14일)까지 남는다. 그 새 토큰은 응답에만 실렸으므로 탈취되지 않았다면 쓰일 일이 없다.
    */
   public void revokeSession(String token) {
     if (token == null || token.isBlank()) {
@@ -132,7 +138,13 @@ public class RefreshTokenStore {
     return key.substring(key.lastIndexOf(':') + 1);
   }
 
-  /** {@code userId:sessionId} 또는 {@code userId:sessionId:epochMs}. 형식이 다르면(이전 형식 값 포함) 모르는 토큰으로 본다. */
+  /** Clock 이 마이크로초 단위라 바꾼 시각도 마이크로초로 저장해, 유예 경계가 밀리초 절사로 앞당겨지지 않게 한다. */
+  private static long epochMicros(Instant instant) {
+    return Math.addExact(
+        Math.multiplyExact(instant.getEpochSecond(), 1_000_000L), instant.getNano() / 1_000);
+  }
+
+  /** {@code userId:sessionId} 또는 {@code userId:sessionId:epochµs}. 형식이 다르면(이전 형식 값 포함) 모르는 토큰으로 본다. */
   private static Optional<TokenUse> parse(String value) {
     if (value == null) {
       return Optional.empty();
@@ -145,7 +157,9 @@ public class RefreshTokenStore {
       if (parts.length == 3) {
         return Optional.of(
             new TokenUse(
-                Long.valueOf(parts[0]), parts[1], Instant.ofEpochMilli(Long.parseLong(parts[2]))));
+                Long.valueOf(parts[0]),
+                parts[1],
+                Instant.EPOCH.plus(Long.parseLong(parts[2]), ChronoUnit.MICROS)));
       }
     } catch (NumberFormatException e) {
       return Optional.empty();

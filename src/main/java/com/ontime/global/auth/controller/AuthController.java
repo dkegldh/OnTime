@@ -46,7 +46,7 @@ public class AuthController {
     return withRefreshCookie(authTokenService.reissue(refreshToken));
   }
 
-  @Operation(summary = "로그아웃", description = "리프레시 토큰을 폐기하고 쿠키를 지운다. 이미 로그아웃했어도 204.")
+  @Operation(summary = "로그아웃", description = "로그인 세션을 끝내고(그 세션의 모든 리프레시 토큰 무효) 쿠키를 지운다. 이미 로그아웃했어도 204.")
   @PostMapping("/logout")
   public ResponseEntity<Void> logout(
       @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken) {
