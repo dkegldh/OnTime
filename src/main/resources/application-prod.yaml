@@ -1,0 +1,19 @@
+# 운영 프로필. Docker 이미지의 기본 프로필이다(Dockerfile 의 SPRING_PROFILES_ACTIVE).
+# 접속 정보와 비밀값은 모두 환경 변수로 받고 저장소에 적지 않는다. 필수 값이 없으면 애플리케이션이 뜨지 않는다.
+# 목록은 README "Docker 이미지" 의 환경 변수 표.
+spring:
+  datasource:
+    # 예: jdbc:postgresql://<호스트>:5432/ontime
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      # 비어 있으면 인증 없이 접속한다.
+      password: ${REDIS_PASSWORD:}
+
+app:
+  # CORS 허용 출처이자 소셜 로그인 뒤 돌아갈 프론트 주소. 예: https://app.example.com
+  frontend-url: ${FRONTEND_URL}
