@@ -90,10 +90,14 @@ class RefreshTokenStoreTest {
   void use_corruptedValue_empty() {
     // given
     redis.opsForValue().set(RefreshTokenStore.currentKey("bad-user"), "abc:session", VALIDITY);
-    redis.opsForValue().set(RefreshTokenStore.USED_PREFIX + "x", "ignored", GRACE);
+    String badTimeKey = RefreshTokenStore.currentKey("bad-time");
+    String badTimeHash = badTimeKey.substring(badTimeKey.lastIndexOf(':') + 1);
+    redis.opsForValue().set(RefreshTokenStore.USED_PREFIX + badTimeHash, "42:session:abc", GRACE);
 
-    // when, then
+    // when, then: 지금 토큰 경로, 그 뒤 스크립트가 만든 유예 기록 경로, 시각이 숫자가 아닌 유예 기록 경로
     assertThat(store.use("bad-user", NOW, GRACE)).isEmpty();
+    assertThat(store.use("bad-user", NOW, GRACE)).isEmpty();
+    assertThat(store.use("bad-time", NOW, GRACE)).isEmpty();
   }
 
   @Test

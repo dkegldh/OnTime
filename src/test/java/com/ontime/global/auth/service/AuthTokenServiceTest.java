@@ -409,7 +409,7 @@ class AuthTokenServiceTest {
   }
 
   @Test
-  @DisplayName("같은 리프레시 토큰으로 동시에 10번 재발급(여러 탭)하면 모두 같은 사용자의 서로 다른 새 토큰을 받고, 로그아웃 한 번에 모두 무효가 된다")
+  @DisplayName("같은 리프레시 토큰으로 동시에 10번 재발급(여러 탭)하면 모두 같은 사용자의 서로 다른 새 토큰을 받고 세션은 하나다")
   void reissue_sameTokenConcurrently_allSucceedInOneSession() throws Exception {
     // given
     String refresh = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
