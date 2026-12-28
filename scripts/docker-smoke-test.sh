@@ -49,14 +49,16 @@ fail() {
 REQUIRED_ENV=()
 while IFS= read -r name; do
   REQUIRED_ENV+=("$name")
-done < <(grep -ohE '\$\{[A-Z][A-Z0-9_]*\}' \
+# 주석 줄은 뺀다. (주석 속 예시가 필수 값으로 잡히지 않게)
+done < <(grep -hv '^[[:space:]]*#' \
   "$ROOT_DIR/src/main/resources/application.yaml" "$ROOT_DIR/src/main/resources/application-prod.yaml" \
+  | grep -oE '\$\{[A-Z][A-Z0-9_]*\}' \
   | sed -E 's/^\$\{(.*)\}$/\1/' | sort -u)
 [ "${#REQUIRED_ENV[@]}" -gt 0 ] || fail "yaml 에서 필수 환경 변수를 찾지 못했습니다"
 
 # 진입점(docker/entrypoint.sh)이 확인하는 목록과 같아야 한다. 다르면 어느 쪽을 고칠지 알려 준다.
-ENTRYPOINT_ENV="$(sed -n '/^REQUIRED_ENV="/,/"$/p' "$ROOT_DIR/docker/entrypoint.sh" \
-  | sed -E 's/^REQUIRED_ENV="//; s/"$//' | tr ' ' '\n' | sed '/^$/d' | sort -u)"
+ENTRYPOINT_ENV="$(sed -n 's/^REQUIRED_ENV="\(.*\)"$/\1/p' "$ROOT_DIR/docker/entrypoint.sh" \
+  | tr ' ' '\n' | sed '/^$/d' | sort -u)"
 YAML_ENV="$(printf '%s\n' "${REQUIRED_ENV[@]}")"
 [ "$ENTRYPOINT_ENV" = "$YAML_ENV" ] || fail "yaml 의 필수 환경 변수와 docker/entrypoint.sh 의 REQUIRED_ENV 가 다릅니다
   yaml: $(echo $YAML_ENV)
@@ -105,9 +107,8 @@ start_app() {
     fi
   done
   docker rm -f "$APP" > /dev/null 2>&1 || true
-  # 스케줄러가 기다리지 않고 바로 돌게 주기를 2초로 줄인다 (운영 기본: 매분)
+  # 스케줄러 주기는 덮어쓰지 않는다. 운영 설정(기본 매분 0초)으로 실제로 도는지 확인한다.
   docker run -d --name "$APP" --network "$NETWORK" -p 127.0.0.1::8080 \
-    -e ONTIME_SCHEDULER_CRON="*/2 * * * * *" \
     "${args[@]}" "$IMAGE" > /dev/null
 }
 
@@ -165,11 +166,15 @@ redis_subscribed() {
 }
 wait_until 20 redis_subscribed || fail "애플리케이션이 Redis 채널 meeting-events 를 구독하지 않았습니다"
 
-# 스케줄러: 한 번 돌면 ShedLock 잠금 행이 생긴다 (prod DB 에서 ShedLock 과 지각 처리 쿼리가 도는지)
+# 스케줄러: 한 번 돌면 ShedLock 잠금 행이 생긴다 (운영 주기 설정으로 돌고, prod DB 에서 ShedLock 이 동작하는지)
+# 주기를 덮어쓰지 않으므로 다음 분 0초까지 기다린다. 운영 yaml 에서 주기를 "-" 로 두거나 끄면 여기서 실패한다.
 scheduler_ran() {
   [ "$(psql_value "select count(*) from shedlock")" -ge 1 ]
 }
-wait_until 20 scheduler_ran || fail "스케줄러가 돌지 않았습니다 (shedlock 행 없음)"
+echo "스케줄러 첫 실행을 기다리는 중... (다음 분 0초, 최대 75초)"
+wait_until 75 scheduler_ran || fail "스케줄러가 돌지 않았습니다 (shedlock 행 없음)"
+# 잠금 행은 작업 본문보다 먼저 생긴다. 본문(지각·결석 쿼리)의 오류 로그까지 아래 ERROR 검사에 들어가도록 잠시 더 기다린다.
+sleep 5
 
 # CORS: FRONTEND_URL 출처만 허용한다
 preflight_allow_origin() {

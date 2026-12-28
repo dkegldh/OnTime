@@ -1,7 +1,7 @@
 # 운영 프로필. Docker 이미지의 기본 프로필이다(Dockerfile 의 SPRING_PROFILES_ACTIVE).
 # 접속 정보와 비밀값은 모두 환경 변수로 받고 저장소에 적지 않는다. 필수 값이 없으면 이미지 진입점(docker/entrypoint.sh)이
 # 시작을 막는다. (Spring 은 일부 값을 풀지 못해도 "${...}" 글자 그대로 넣고 뜬다)
-# 기본값 없이 ${VAR} 를 새로 쓰면 진입점 목록에도 넣는다. scripts/docker-smoke-test.sh 가 두 목록을 비교한다.
+# 기본값 없는 환경 변수를 새로 쓰면 진입점 목록에도 넣는다. scripts/docker-smoke-test.sh 가 두 목록을 비교한다.
 # 목록은 README "Docker 이미지" 의 환경 변수 표.
 spring:
   datasource:
