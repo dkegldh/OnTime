@@ -72,5 +72,5 @@
 
 ### Phase 7. 배포
 - [x] GitHub Actions CI (테스트 자동 실행) (#11: `.github/workflows/ci.yml`. `develop`·`main` 으로 가는 PR 과 두 브랜치 push 마다 `./gradlew check` 실행. Testcontainers 통합 테스트 포함, 서비스 클래스마다 라인 커버리지 80% 미만이면 실패(JaCoCo), 테스트·커버리지 리포트 7일 보관. 같은 PR 의 새 커밋은 이전 실행을 취소하고, push 는 커밋마다 검증)
-- [ ] Docker 이미지 빌드 (애플리케이션 `Dockerfile`, CI 에서 이미지 빌드)
+- [x] Docker 이미지 빌드 (애플리케이션 `Dockerfile`, CI 에서 이미지 빌드) (#103: 멀티 스테이지 `Dockerfile`, JRE 17 에서 root 아닌 사용자로 실행, 기본 `prod` 프로필(`application-prod.yaml`, 접속 정보·비밀값 모두 환경 변수). Spring 이 `@ConfigurationProperties` 값의 풀리지 않은 `${...}` 를 글자 그대로 넣어 OAuth 값 4개가 빠져도 뜨는 것을 확인해, 진입점 `docker/entrypoint.sh` 가 필수 환경 변수를 먼저 확인. CI `image` job 이 PR·push 마다 빌드하고 `scripts/docker-smoke-test.sh` 로 PostgreSQL·Redis 와 함께 띄워 헬스 체크·`prod` 프로필·사용자·마이그레이션 개수와 버전·Redis 구독·운영 주기의 스케줄러 첫 실행·CORS·소셜 로그인 리다이렉트·ERROR 로그를 확인하고, yaml 에서 뽑은 필수 값을 하나씩 빼고 띄워 진입점이 막는지 확인. 기본 프로필 `local`, 프론트 주소 누락·고정값, root 실행, 카카오 인가 주소 변경, 진입점 목록 누락, 구독 채널 불일치로 바꾸면 모두 실패함을 확인. 레지스트리 push 는 배포 항목에서)
 - [ ] AWS EC2 + RDS 배포, CD (서버 환경 변수에 장소 검색용 `OSM_CONTACT_EMAIL` 도 넣기, #91)

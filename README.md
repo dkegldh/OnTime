@@ -24,6 +24,40 @@ docker compose up -d   # PostgreSQL, Redis
 
 Swagger: http://localhost:8080/swagger-ui.html
 
+### Docker 이미지
+
+```bash
+docker build -t ontime-backend:local .
+scripts/docker-smoke-test.sh ontime-backend:local   # PostgreSQL·Redis 와 함께 띄워 헬스 체크까지 확인
+```
+
+- `Dockerfile` 은 멀티 스테이지입니다. JDK 17 에서 `bootJar` 를 만들고, JRE 17 이미지에서 root 가 아닌 사용자로 실행합니다. jar 를 레이어(의존성, 로더, 애플리케이션)로 풀어 코드만 바뀌면 작은 레이어만 새로 만듭니다.
+- 이미지 빌드는 테스트를 돌리지 않습니다. 테스트는 CI 의 `test` job(`./gradlew check`)이 맡습니다.
+- 이미지의 기본 프로필은 `prod` (`application-prod.yaml`) 입니다. 접속 정보와 비밀값은 모두 실행할 때 환경 변수로 줍니다.
+- 필수 값이 없거나 비어 있으면 진입점(`docker/entrypoint.sh`)이 java 를 띄우기 전에 막습니다.
+  - Spring Boot 는 `@ConfigurationProperties` 로 묶는 값의 `${...}` 를 풀지 못하면 실패하지 않고 글자 그대로 넣습니다. 확인해 보니 OAuth 클라이언트 값 4개는 빠져도 애플리케이션이 떴고(`"${GOOGLE_CLIENT_ID}"` 가 클라이언트 id 가 됨), 로그인할 때에야 드러났습니다. DB 접속 정보와 JWT 키는 글자 그대로의 값이 잘못된 값이라 우연히 실패했습니다.
+  - 기본값 없이 `${VAR}` 를 새로 쓰면 진입점의 `REQUIRED_ENV` 에도 넣습니다. 빠뜨리면 실행 확인 스크립트가 실패합니다.
+- CI 의 `image` job 이 PR 과 `develop`·`main` push 마다 이미지를 빌드하고 `scripts/docker-smoke-test.sh` 로 확인합니다(#103). 레지스트리에는 아직 올리지 않습니다.
+  - 정상 실행: 헬스 체크 `{"status":"ok"}`, `prod` 프로필, root 가 아닌 사용자, 저장소의 마이그레이션이 모두 적용됨(개수·마지막 버전, 실패 기록 없음), Redis 채널 `meeting-events` 구독, 운영 주기 그대로 스케줄러 첫 실행(`shedlock` 행, 다음 분 0초까지 기다림), CORS 가 `FRONTEND_URL` 만 허용, 구글·카카오 인가 요청이 각 제공자로 리다이렉트, 로그에 `ERROR` 없음. 헬스 체크는 DB·Redis 를 보지 않으므로 이 항목들을 따로 확인합니다.
+  - 필수 값 누락: `application.yaml`·`application-prod.yaml` 에서 기본값 없이 쓰는 `${VAR}` 를 뽑아 진입점 목록과 같은지 보고, 하나씩 빼고 띄워 진입점이 막는지 봅니다.
+
+| 환경 변수 | 필수 | 설명 |
+| --- | --- | --- |
+| `DB_URL` | 예 | 예: `jdbc:postgresql://<호스트>:5432/ontime` |
+| `DB_USERNAME`, `DB_PASSWORD` | 예 | DB 계정 |
+| `REDIS_HOST` | 예 | Redis 호스트 |
+| `REDIS_PORT` | 아니오 | 기본 `6379` |
+| `REDIS_PASSWORD` | 아니오 | 비어 있으면 인증 없이 접속 |
+| `FRONTEND_URL` | 예 | CORS 허용 출처이자 소셜 로그인 뒤 돌아갈 프론트 주소. 예: `https://app.example.com` |
+| `JWT_SECRET_KEY` | 예 | HS256 서명 키, UTF-8 32바이트 이상 |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 예 | 구글 소셜 로그인 |
+| `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 예 | 카카오 소셜 로그인 |
+| `OSM_CONTACT_EMAIL` | 아니오 | 장소 검색(Nominatim) 연락 메일. 비어 있으면 보내지 않음 |
+| `JAVA_TOOL_OPTIONS` | 아니오 | JVM 옵션. 기본 `-XX:MaxRAMPercentage=75` (컨테이너 메모리 한도 기준 힙) |
+
+- 소셜 로그인 제공자 등록(구글, 카카오)은 `application.yaml` 에 있어 모든 프로필이 같이 씁니다.
+- 운영 리프레시 쿠키는 `Secure` 입니다(`jwt.refresh-cookie-secure` 기본 `true`). https 와 도메인, 프록시 헤더(`X-Forwarded-*`) 처리는 배포 항목에서 정합니다.
+
 ### 스키마 관리 (Flyway)
 
 - 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration/V{n}__설명.sql`)이 애플리케이션 시작 때 만듭니다. Hibernate 는 `ddl-auto: validate` 로 엔티티와 테이블·컬럼·타입이 맞는지만 확인하고, 어긋나면 애플리케이션이 뜨지 않습니다. (제약·인덱스는 확인하지 않음)
