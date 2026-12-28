@@ -79,8 +79,21 @@ class RefreshTokenStoreTest {
     // given
     redis.opsForValue().set(RefreshTokenStore.currentKey("legacy"), "42", VALIDITY);
 
-    // when, then
+    // when, then: 두 번째에 유예 기록을 지금 토큰으로 잘못 읽지 않는다
     assertThat(store.use("legacy", NOW, GRACE)).isEmpty();
+    assertThat(store.use("legacy", NOW, GRACE)).isEmpty();
+    assertThat(redis.keys(RefreshTokenStore.USED_PREFIX + "*")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("사용자 id 나 바꾼 시각이 숫자가 아닌 손상된 값은 예외 없이 모르는 토큰으로 본다")
+  void use_corruptedValue_empty() {
+    // given
+    redis.opsForValue().set(RefreshTokenStore.currentKey("bad-user"), "abc:session", VALIDITY);
+    redis.opsForValue().set(RefreshTokenStore.USED_PREFIX + "x", "ignored", GRACE);
+
+    // when, then
+    assertThat(store.use("bad-user", NOW, GRACE)).isEmpty();
   }
 
   @Test

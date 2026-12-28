@@ -185,6 +185,7 @@ class AuthControllerTest {
         refreshTokenOf(
             mockMvc
                 .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
+                .andExpect(status().isOk())
                 .andReturn()
                 .getResponse());
     clock.setInstant(MutableClockConfig.NOW.plusSeconds(19));
@@ -209,7 +210,9 @@ class AuthControllerTest {
   void reissue_usedCookieAfterGrace_unauthorizedWithoutClearingCookie() throws Exception {
     // given
     String oldRefresh = loginAndGetRefreshToken(42L);
-    mockMvc.perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)));
+    mockMvc
+        .perform(post("/api/v1/auth/reissue").cookie(refreshCookie(oldRefresh)))
+        .andExpect(status().isOk());
     clock.setInstant(MutableClockConfig.NOW.plusSeconds(20));
 
     // when, then: 늦게 도착한 401 이 다른 탭이 받은 새 쿠키를 지우지 않도록 Set-Cookie 가 없어야 한다

@@ -199,6 +199,23 @@ class AuthTokenServiceTest {
   }
 
   @Test
+  @DisplayName("유예 경계는 마이크로초까지 처음 바꾼 시각 + 20초다(밀리초로 잘리면 앞당겨짐)")
+  void reissue_graceBoundary_keepsMicroseconds() {
+    // given: .000500 에 바꿈
+    String oldRefresh =
+        authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    clock.setInstant(MutableClockConfig.NOW.plusNanos(500_000));
+    authTokenService.reissue(oldRefresh);
+
+    // when, then: 20.000499 는 유예 안, 20.000500 정각부터 거절
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(20).plusNanos(499_000));
+    assertThat(jwtProvider.verify(authTokenService.reissue(oldRefresh).accessToken().token()))
+        .isEqualTo(42L);
+    clock.setInstant(MutableClockConfig.NOW.plusSeconds(20).plusNanos(500_000));
+    assertRejected(() -> authTokenService.reissue(oldRefresh), ErrorCode.INVALID_REFRESH_TOKEN);
+  }
+
+  @Test
   @DisplayName("유예 중에 옛 토큰을 다시 써도 유예는 처음 바꾼 시각부터 20초로 늘어나지 않는다")
   void reissue_reuseWithinGrace_doesNotExtendGrace() {
     // given: 0초에 바꾸고 10초에 옛 토큰을 한 번 더 씀
@@ -355,6 +372,7 @@ class AuthTokenServiceTest {
 
     // then
     assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
+    assertThat(redis.keys(SESSIONS)).isEmpty();
     assertRejected(() -> authTokenService.reissue(refresh), ErrorCode.INVALID_REFRESH_TOKEN);
   }
 
@@ -372,6 +390,7 @@ class AuthTokenServiceTest {
 
     // then
     assertThat(redis.keys(REFRESH_TOKENS)).isEmpty();
+    assertThat(redis.keys(SESSIONS)).isEmpty();
   }
 
   @Test
@@ -409,13 +428,27 @@ class AuthTokenServiceTest {
     }
     assertThat(redis.keys(REFRESH_TOKENS)).hasSize(THREADS);
     assertThat(redis.keys(SESSIONS)).hasSize(1);
+  }
 
-    // 어느 탭의 토큰으로 로그아웃해도 갈라진 토큰과 옛 토큰이 모두 무효
-    authTokenService.logout(newTokens.get(0));
-    for (String token : newTokens) {
+  @Test
+  @DisplayName("동시 재발급으로 갈라진 토큰 중 하나로 로그아웃하면, 갈라진 토큰과 옛 토큰이 모두 무효가 된다")
+  void logout_afterConcurrentReissue_invalidatesAllForkedTokens() throws Exception {
+    // given
+    String refresh = authTokenService.exchange(authTokenService.issueLoginCode(42L)).refreshToken();
+    List<String> forked =
+        runConcurrently(() -> authTokenService.reissue(refresh)).stream()
+            .map(result -> ((IssuedTokens) result).refreshToken())
+            .toList();
+
+    // when
+    authTokenService.logout(forked.get(0));
+
+    // then
+    for (String token : forked) {
       assertRejected(() -> authTokenService.reissue(token), ErrorCode.INVALID_REFRESH_TOKEN);
     }
     assertRejected(() -> authTokenService.reissue(refresh), ErrorCode.INVALID_REFRESH_TOKEN);
+    assertThat(redis.keys(SESSIONS)).isEmpty();
   }
 
   @Test
